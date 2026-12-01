@@ -15,6 +15,10 @@
     <div class="brand">
       <p class="eyebrow" id="league-line"></p>
       <h1>AI Waiver Wire Decider</h1>
+      <div class="league-bar">
+        <select id="league-pick" aria-label="League" hidden></select>
+        <button type="button" id="league-add">Use my league</button>
+      </div>
     </div>
     <nav class="tabs" role="tablist" aria-label="Sections">
       <button role="tab" data-tab="players" aria-selected="true">Players</button>
@@ -49,7 +53,7 @@
 
       <aside class="ask" aria-label="Ask about a waiver add">
         <div class="ask-head">
-          <h2>Ask the decider</h2>
+          <h2>Ask the decider <span id="ask-source" class="ask-source"></span></h2>
           <label class="team-pick">My team
             <select id="my-team" aria-label="My team"></select>
           </label>
@@ -75,6 +79,43 @@
 </aside>
 <div id="scrim" class="scrim" hidden></div>
 
+<dialog id="league-dialog" aria-labelledby="league-dialog-title">
+  <form method="dialog" class="dialog-head">
+    <h2 id="league-dialog-title">Use my ESPN league</h2>
+    <button class="close" aria-label="Close">Close</button>
+  </form>
+  <div id="league-offline" hidden>
+    <p>Loading your own league needs the local server, because the trained models run in Python. From the repo root run:</p>
+    <pre><code>uv run --no-project --with scikit-learn==1.6.1 --with requests python frontend/server.py</code></pre>
+    <p>Then open <a href="http://127.0.0.1:8150">http://127.0.0.1:8150</a> and choose <b>Use my league</b> again.</p>
+  </div>
+  <div id="league-online" hidden>
+    <section>
+      <h3>Upload an export</h3>
+      <p class="muted">Choose the folder <code>export_football.py</code> wrote for your league. The files stay on this computer.</p>
+      <div class="row">
+        <label class="filebtn">Choose the export folder<input type="file" id="league-folder" webkitdirectory multiple hidden></label>
+        <label class="filebtn alt">or pick the CSV files<input type="file" id="league-files" accept=".csv,.txt" multiple hidden></label>
+      </div>
+      <ul id="league-file-list" class="plain"></ul>
+      <button type="button" id="league-upload" class="primary" disabled>Build my league</button>
+    </section>
+    <section id="league-fetch-box">
+      <h3>Or fetch it from ESPN</h3>
+      <p class="muted">The league ID is the number after <code>leagueId=</code> in your league's address. A private league also needs the
+        <code>SWID</code> and <code>espn_s2</code> cookies from espn.com; they are sent to ESPN for this one request and not saved.</p>
+      <form id="league-fetch" class="grid-form">
+        <label>League ID<input name="leagueId" inputmode="numeric" required></label>
+        <label>Season<input name="season" inputmode="numeric" required></label>
+        <label>SWID (with its braces)<input name="swid" type="password" autocomplete="off"></label>
+        <label>espn_s2<input name="espnS2" type="password" autocomplete="off"></label>
+        <button type="submit" class="primary">Fetch and build</button>
+      </form>
+    </section>
+    <p id="league-status" class="status" role="status"></p>
+  </div>
+</dialog>
+
 <p id="missing" class="wrap missing" hidden>
   No data yet. From the repo root run
   <code>uv run --no-project --with scikit-learn python frontend/build_data.py</code>
@@ -82,6 +123,6 @@
 </p>
 
 <script src="data.js"></script>
-<script src="app.js"></script>
+<script src="boot.js"></script>
 </body>
 </html>

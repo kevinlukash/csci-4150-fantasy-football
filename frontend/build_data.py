@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 csv.field_size_limit(10**9)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = Path(__file__).resolve().parent / "data.js"
@@ -51,12 +52,30 @@ def team_label(team_id, real_name):
     return f"Team {team_id}"
 
 
+_CACHE: dict = {}
+SEASON = None  # set by build(): an export can hold several seasons, the page shows one
+
+
 def read(folder: Path, name: str) -> list[dict]:
-    path = folder / name
+    """Rows of one export file, kept to the season being built when the file says which season a row is."""
+    key = (str(folder), name, SEASON)
+    if key not in _CACHE:
+        path = folder / name
+        rows = []
+        if path.exists():
+            with open(path, encoding="utf-8-sig", newline="") as fh:
+                rows = [r for r in csv.DictReader(fh) if SEASON is None or r.get("season") in (None, "", SEASON)]
+        _CACHE[key] = rows
+    return _CACHE[key]
+
+
+def latest_season(folder: Path):
+    path = folder / "league.csv"
     if not path.exists():
-        return []
+        return None
     with open(path, encoding="utf-8-sig", newline="") as fh:
-        return list(csv.DictReader(fh))
+        seasons = [r.get("season") for r in csv.DictReader(fh) if (r.get("season") or "").isdigit()]
+    return max(seasons, key=int) if seasons else None
 
 
 def loads(text, default):
@@ -96,9 +115,11 @@ def clean_name(name: str) -> str:
 def pick_folder() -> Path:
     if ARGS:
         return Path(ARGS[0]).resolve()
-    found = sorted(p.parent for p in (ROOT / "exports").glob("*/waiver.csv"))
+    # Newest by the timestamp in the folder name, not by league id.
+    found = sorted((p.parent for p in (ROOT / "exports").glob("*/waiver.csv") if p.stat().st_size > 1000),
+                   key=lambda f: f.name.split("_")[2:])
     if not found:
-        sys.exit("No export with a waiver.csv under exports/. Run export_football.py first.")
+        sys.exit("No export with a waiver.csv under exports/. Run export_football.py first (or git lfs pull).")
     return found[-1]
 
 
@@ -257,7 +278,7 @@ def build_league(folder):
     ]
     return {
         "id": league.get("league_id"),
-        "name": settings.get("name"),
+        "name": settings.get("name") if REAL_NAMES else f"League {league.get('league_id')}",
         "season": league.get("season"),
         "week": int(league.get("current_week") or 0),
         "scoringType": settings.get("scoring_type"),
@@ -311,8 +332,10 @@ def build_inventory(folder):
         files.append({"file": path.name, "rows": rows, "columns": header, "bytes": path.stat().st_size})
     notes = folder / "export_notes.txt"
     others = sorted(p.name for p in folder.parent.iterdir() if p.is_dir())
+    seasons = sorted({r["season"] for r in csv.DictReader(open(folder / "league.csv", encoding="utf-8-sig", newline="")) if r.get("season")}) if (folder / "league.csv").exists() else []
     return {
         "folder": folder.name,
+        "seasons": seasons,
         "exportedAt": folder_time(folder),
         "files": files,
         "notes": notes.read_text(encoding="utf-8").strip().splitlines() if notes.exists() else [],
@@ -506,8 +529,15 @@ def build_models(folder, players, week):
 # ---------------------------------------------------------------- main
 
 
-def main():
-    folder = pick_folder()
+def build(folder: Path, real_names: bool | None = None) -> dict:
+    """Everything the page shows for one export folder, as one dictionary."""
+    global SEASON, REAL_NAMES
+    if real_names is not None:
+        REAL_NAMES = real_names
+    _CACHE.clear()
+    SEASON = None
+    SEASON = latest_season(folder)
+
     league = build_league(folder)
     players = build_players(folder, league["week"])
     rosters, schedule = build_rosters(folder, league["week"])
@@ -527,6 +557,8 @@ def main():
         p["leagueAdds"] = adds.get(p["id"], 0)
         p["leagueDrops"] = drops.get(p["id"], 0)
 
+    import trained  # the saved .pkl models; kept apart so this file runs without them
+
     data = {
         "builtAt": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "league": league,
@@ -534,17 +566,26 @@ def main():
         "activity": moves,
         "claims": claims,
         "models": models,
+        "trained": trained.score(folder, players, league["week"], read, loads),
         "inventory": build_inventory(folder),
     }
+    _CACHE.clear()
+    return data
+
+
+def main():
+    folder = pick_folder()
+    data = build(folder)
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     OUT.write_text("window.WAIVER_DATA=" + text.replace("</", "<\\/") + ";\n", encoding="utf-8")
 
-    trained = [m["key"] for m in models if m["metrics"]]
     print(f"{folder.name} -> {OUT.relative_to(ROOT)} ({OUT.stat().st_size / 1e6:.1f} MB)")
-    print(f"players {len(players)}, moves {len(moves)}, week {league['week']}")
-    for m in models:
+    print(f"season {data['league']['season']}, players {len(data['players'])}, moves {len(data['activity'])}, week {data['league']['week']}")
+    for m in data["models"]:
         print(f"{m['key']}: {len(m['rows'])} rows, metrics {m['metrics']}")
-    if not trained:
+    for m in data["trained"]:
+        print(f"{m['file']}: {m['status']}")
+    if not any(m["metrics"] for m in data["models"]):
         print("scikit-learn not found: tables built, model numbers left out.")
 
 

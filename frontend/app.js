@@ -9,6 +9,12 @@
   var POS_WORD = { QB: "quarterback", RB: "running back", WR: "wide receiver", TE: "tight end", K: "kicker", "D/ST": "defense" };
   var PAGE = 60;
   var WEEK = D.league.week;
+  var SERVER = window.WAIVER_SERVER;               // null when the page is opened as a file
+  var KEY = D.key || D.inventory.folder;          // which league on the server this page shows
+  var RAG = !!(SERVER && SERVER.rag && SERVER.rag.connected);
+  // Which number the page calls "model points": the saved network's when it scored this league,
+  // otherwise the single-week notebook model re-run on the export.
+  var MODEL = D.players.some(function (p) { return p.nn != null; }) ? "nn" : "model";
   var state = { pos: "ALL", q: "", onlyProj: true, hideInjured: false, sort: "weekProj", dir: -1, shown: PAGE };
   var byId = {};
   D.players.forEach(function (p) { byId[p.id] = p; p.opp = p.next && p.next.length ? p.next[0][1] : undefined; });
@@ -89,7 +95,8 @@
   var COLUMNS = [
     { key: "name", label: "Player", text: true },
     { key: "weekProj", label: "Wk " + WEEK + " proj", title: "ESPN projected points this week" },
-    { key: "model", label: "Model", title: "Single-week model, scored from this week's projection" },
+    { key: MODEL, label: "Model", title: MODEL === "nn" ? "Points predicted by the saved neural network (score_model.pkl) from this week's projection"
+      : "Single-week notebook model, scored from this week's projection" },
     { key: "avg", label: "Avg", title: "Average points per game this season" },
     { key: "owned", label: "Rostered", title: "Percent of ESPN leagues that roster the player, with the latest change" },
     { key: "trend", label: "Rank trend", nosort: true, cls: "hide-sm", title: "Average expert rank by week" }
@@ -137,7 +144,7 @@
     document.querySelector("#board tbody").innerHTML = rows.slice(0, state.shown).map(function (p) {
       return '<tr tabindex="0" data-id="' + esc(p.id) + '"><td>' + who(p, oppText(p)) + "</td>" +
         '<td class="num big">' + fmt(p.weekProj) + "</td>" +
-        '<td class="num">' + fmt(p.model) + "</td>" +
+        '<td class="num">' + fmt(p[MODEL]) + "</td>" +
         '<td class="num">' + fmt(p.avg) + "</td>" +
         '<td class="num">' + fmt(p.owned) + "%" + change(p.ownedChange) +
         '<span class="bar"><i style="width:' + Math.max(0, Math.min(100, p.owned || 0)) + '%"></i></span></td>' +
@@ -168,7 +175,7 @@
       (p.claimDate ? " · on waivers until " + day(p.claimDate) : "") + "</p></div></div>" +
       '<div class="drawer-pad"><div class="tiles">' +
       tile(fmt(p.weekProj), "week " + WEEK + " projection") +
-      tile(fmt(p.model), "model points") +
+      tile(fmt(p[MODEL]), "model points") +
       tile(fmt(p.avg), "average this season") +
       tile(fmt(p.total), "season total") +
       tile(fmt(p.owned) + "%", "rostered") +
@@ -184,6 +191,7 @@
           "Wk " + g[0] + " · " + (g[1] ? esc(g[1]) : "bye") + "</span>";
       }).join("") + "</div>";
     }
+    html += '<h3>Injury report</h3><div id="injury-box" class="injury-box">' + injuryText(p) + "</div>";
     if (p.outlook) html += "<h3>Week " + p.outlookWeek + " outlook</h3><p>" + esc(p.outlook) + "</p>";
     if (p.rankTrend.length > 1) {
       html += "<h3>Expert rank by week</h3><p>" + p.rankTrend.map(function (t) {
@@ -208,6 +216,48 @@
     $("scrim").hidden = false;
     $("drawer").scrollTop = 0;
     $("drawer-close").focus();
+    loadInjury(p);
+  }
+
+  // ---------------------------------------------------------------- injuries
+  //
+  // Two sources. The export always has ESPN's injury designation. When the server has the
+  // injury RAG connected, its report replaces that line and says where it came from.
+
+  var INJURY_WORDS = { QUESTIONABLE: "questionable", DOUBTFUL: "doubtful", OUT: "out", INJURY_RESERVE: "on injured reserve",
+    SUSPENSION: "suspended", DAY_TO_DAY: "day to day" };
+  function injuryLine(p) {
+    if (!p.injury || p.injury === "ACTIVE" || p.injury === "NORMAL") return "No injury designation in this export.";
+    return "Listed <b>" + esc(INJURY_WORDS[p.injury] || p.injury.replace(/_/g, " ").toLowerCase()) + "</b> in this export.";
+  }
+  var RAG_OFF = SERVER ? "The injury RAG is not connected to the server yet, so this is ESPN's designation from the export."
+    : "From the league export. Run the local server with the injury RAG connected for a fuller report.";
+  function injuryText(p) {
+    return "<p>" + injuryLine(p) + '</p><p class="source">' + (RAG && SERVER.rag.injuryReports ? "Asking the injury RAG…" : RAG_OFF) + "</p>";
+  }
+  function sourcesHtml(sources) {
+    if (!sources || !sources.length) return "";
+    return '<ul class="sources">' + sources.map(function (s) {
+      if (typeof s === "string") return "<li>" + esc(s) + "</li>";
+      var safe = /^https?:\/\//.test(s.url || "");
+      return "<li>" + (safe ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.title || s.url) + "</a>" : esc(s.title || "")) + "</li>";
+    }).join("") + "</ul>";
+  }
+  function paragraphs(text) { return "<p>" + esc(text).replace(/\n+/g, "</p><p>") + "</p>"; }
+  var injuryFor = null;
+  function loadInjury(p) {
+    injuryFor = p.id;
+    if (!(RAG && SERVER.rag.injuryReports)) return;
+    fetch("/api/injury?key=" + encodeURIComponent(KEY) + "&player=" + encodeURIComponent(p.id)).then(function (r) {
+      return r.json().then(function (body) { if (!r.ok) throw new Error(body.error); return body; });
+    }).then(function (body) {
+      if (injuryFor !== p.id || !$("injury-box")) return;
+      $("injury-box").innerHTML = paragraphs(body.text) + sourcesHtml(body.sources) +
+        '<p class="source">From the injury RAG. ESPN designation in the export: ' + injuryLine(p).replace(/<\/?b>/g, "") + "</p>";
+    }).catch(function () {
+      if (injuryFor !== p.id || !$("injury-box")) return;
+      $("injury-box").innerHTML = "<p>" + injuryLine(p) + '</p><p class="source">The injury RAG did not answer, so this is ESPN\'s designation from the export.</p>';
+    });
   }
   function closeDrawer() { $("drawer").hidden = true; $("scrim").hidden = true; }
 
@@ -235,6 +285,22 @@
       return e;
     });
 
+  // How many single-key slips apart two words are (a swapped pair counts as one).
+  function slips(a, b) {
+    if (Math.abs(a.length - b.length) > 2) return 9;
+    var prev2 = null, prev = [], cur, i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], prev2[j - 2] + 1);
+      }
+      prev2 = prev; prev = cur;
+    }
+    return prev[b.length];
+  }
+
   function mentioned(text) {
     var t = " " + norm(text) + " ";
     var hits = nameIndex.filter(function (e) { return t.indexOf(" " + e.n + " ") >= 0; });
@@ -243,6 +309,15 @@
       hits.sort(function (a, b) { return value(b.p) - value(a.p); });
       var seenLast = {};
       hits = hits.filter(function (e) { if (seenLast[e.last]) return false; seenLast[e.last] = 1; return true; });
+    }
+    if (!hits.length) {
+      // A first and last name one slip away from a real one ("Tyjae Spers") is read as that player.
+      var w = norm(text).split(" "), pairs = [];
+      for (var i = 0; i + 1 < w.length; i++) pairs.push(w[i] + " " + w[i + 1]);
+      hits = nameIndex.filter(function (e) {
+        return e.n.length >= 8 && e.n.indexOf(" ") > 0 && pairs.some(function (pair) { return slips(pair, e.n) === 1; });
+      });
+      hits.forEach(function (e) { e.guessed = true; });
     }
     var seen = {};
     return hits.filter(function (e) { if (seen[e.p.id]) return false; seen[e.p.id] = 1; return true; }).slice(0, 2);
@@ -254,10 +329,26 @@
     return text.toLowerCase().replace(/\b(?:don'?t|do not|not|no|without)\b[^,.;!?]*?(?=,|\.|;|!|\?|\bbut\b|\bshow\b|\bgive\b|$)/g, " ");
   }
 
+  // Position words with one slip in them ("quaterback", "tihgt end") are put right before
+  // the position is read. Real words that sit one letter from a position word are left alone.
+  var POS_WORDS = ["quarterback", "quarterbacks", "running", "receiver", "receivers", "wideout", "wideouts", "kicker", "kickers", "defense", "halfback", "tailback"];
+  var NOT_TYPOS = ["received", "receive", "receives", "kicked", "ticker", "cunning", "gunning", "might", "right", "night", "light", "sight", "fight", "eight"];
+  function spelled(text) {
+    var w = text.replace(/-/g, " ").split(/\s+/);
+    return w.map(function (word, i) {
+      var bare = word.replace(/[^a-z]/g, "");
+      if (NOT_TYPOS.indexOf(bare) >= 0 || POS_WORDS.indexOf(bare) >= 0) return word;
+      if (/^ends?\b/.test(w[i + 1] || "") && bare !== "tight" && (bare === "tite" || slips(bare, "tight") === 1)) return "tight";
+      if (bare.length < 6) return word;
+      var fix = POS_WORDS.filter(function (p) { return slips(bare, p) === 1; })[0];
+      return fix || word;
+    }).join(" ");
+  }
+
   function posFrom(text) {
-    var t = withoutNegated(text);
+    var t = spelled(withoutNegated(text));
     if (/\bqbs?\b|quarterback/.test(t)) return "QB";
-    if (/\brbs?\b|running ?back/.test(t)) return "RB";
+    if (/\brbs?\b|running ?back|halfback|tailback/.test(t)) return "RB";
     if (/\bwrs?\b|receiver|wideout/.test(t)) return "WR";
     if (/\btes?\b|tight ?end/.test(t)) return "TE";
     if (/kicker|\bk\b/.test(t)) return "K";
@@ -376,10 +467,10 @@
         (myTeam && p.fantasyTeam === myTeam.name ? " Ask “who should I drop?” to see how your roster rates." : "") + "</p>";
     }
     var list = pool(p.pos), rank = list.indexOf(p) + 1;
-    var html = pick(p) + "<p>" + (rank ? "Rates #" + rank + " of " + list.length + " available " + POS_WORD[p.pos] + "s this week. " : "") +
+    var html = pick(p) + "<p>" + (entry.guessed ? "Reading that as " + esc(p.name) + ". " : "") + (rank ? "Rates #" + rank + " of " + list.length + " available " + POS_WORD[p.pos] + "s this week. " : "") +
       "Rostered in " + fmt(p.owned) + "% of ESPN leagues" +
       (p.ownedChange ? ", " + (p.ownedChange > 0 ? "up " : "down ") + fmt(Math.abs(p.ownedChange)) + " points" : "") + "." +
-      (p.model != null ? " Our model has " + fmt(p.model) + " points." : "") + "</p>";
+      (p[MODEL] != null ? " Our model has " + fmt(p[MODEL]) + " points." : "") + "</p>";
     if (!healthy(p)) {
       return html + '<p><b class="call">Pass for now.</b> Listed ' + esc(p.injury.replace(/_/g, " ").toLowerCase()) + ", so a stash at best.</p>";
     }
@@ -397,6 +488,13 @@
       html += NEED_TEAM;
     }
     return html + METHOD;
+  }
+
+  function injuryNote(entry) {
+    var p = entry.p;
+    return pick(p) + "<p>" + injuryLine(p) + "</p>" +
+      (p.outlook ? "<p>ESPN's week " + p.outlookWeek + " note: " + esc(p.outlook) + "</p>" : "") +
+      '<p class="note">' + RAG_OFF + "</p>";
   }
 
   function compare(a, b) {
@@ -439,9 +537,16 @@
   function answer(q) {
     var names = mentioned(q), pos = posFrom(q), t = q.toLowerCase();
     if (names.length >= 2) return compare(names[0], names[1]);
+    if (names.length === 1 && /\binjur|\bhurt\b|health|\bstatus\b|\bplaying\b|\bsuit up|\bgame[- ]time/.test(t)) return injuryNote(names[0]);
     if (names.length === 1) return verdict(names[0]);
     if (/trend|rising|hot\b|popular|everyone/.test(t)) return trending();
     if (pos) return topAt(pos);
+    // A name we cannot match gets a plain "not found", never an answer about someone else.
+    var unknown = /\b(?:add|pick up|claim|grab|drop|about|is|on)\s+([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+)+)/.exec(q);
+    if (unknown) {
+      return "<p>I can't find <b>" + esc(unknown[1]) + "</b> among the available players or on a roster in this export. " +
+        "Check the spelling, or search the board on the left.</p>";
+    }
     if (/\bdrop|\bcut\b|swap out|worst/.test(t)) return dropAdvice();
     // Only a waiver question gets picks; anything else gets the help text, not a guess.
     if (/\badd|pick ?ups?\b|waiver|\bclaim|upgrade|\bswap|replace|improve my|my (team|roster|lineup)/.test(t)) return upgrades();
@@ -457,15 +562,26 @@
     $("chat").scrollTop = cls === "bot" ? el.offsetTop - 8 : $("chat").scrollHeight;
   }
 
+  // Where an answer comes from, most capable first: a custom window.WAIVER_ASK, then the RAG on
+  // the server, then the rules above. Anything that fails or returns nothing falls through.
+  function remote(q) {
+    var context = { week: WEEK, team: myTeam, available: D.players, league: D.league };
+    if (typeof window.WAIVER_ASK === "function") return Promise.resolve().then(function () { return window.WAIVER_ASK(q, context); });
+    if (!RAG) return Promise.resolve(null);
+    return fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: KEY, question: q, team: myTeam ? myTeam.id : null }) })
+      .then(function (r) { return r.ok ? r.json() : null; });
+  }
   function ask(q) {
     q = q.trim();
     if (!q) return;
     say("user", esc(q));
     var local = answer(q);
-    if (typeof window.WAIVER_ASK !== "function") { say("bot", local); return; }
-    var context = { week: WEEK, team: myTeam, available: D.players, league: D.league };
-    Promise.resolve().then(function () { return window.WAIVER_ASK(q, context); }).then(function (text) {
-      say("bot", text ? "<p>" + esc(text).replace(/\n+/g, "</p><p>") + "</p>" : local);
+    if (typeof window.WAIVER_ASK !== "function" && !RAG) { say("bot", local); return; }
+    remote(q).then(function (reply) {
+      var text = reply && typeof reply === "object" ? reply.text : reply;
+      if (!text) { say("bot", local); return; }
+      say("bot", paragraphs(text) + sourcesHtml(reply.sources) + (RAG ? '<p class="note">Answered by the RAG system.</p>' : ""));
     }).catch(function () { say("bot", local); });
   }
 
@@ -473,6 +589,8 @@
     myTeam = D.league.teams.filter(function (t) { return t.id === id; })[0] || null;
     try { localStorage.setItem(TEAM_KEY, id || ""); } catch (e) { /* private window: keep it for this visit only */ }
   }
+  // The evaluation harness (frontend/eval/ask_eval.js) asks questions through this.
+  window.WAIVER_ENGINE = { answer: answer, setTeam: setTeam };
 
   function renderAsk() {
     var saved = "";
@@ -483,6 +601,8 @@
     }).join("");
     setTeam(saved);
     $("suggest").innerHTML = EXAMPLES.map(function (e) { return '<button type="button">' + esc(e) + "</button>"; }).join("");
+    $("ask-source").textContent = RAG ? "RAG connected" : "Rules only · RAG not connected";
+    $("ask-source").className = "ask-source" + (RAG ? " on" : "");
     say("bot", "<p>Ask who to pick up or drop in week " + WEEK + ". I rank the " + D.players.length +
       " available players from the league export" + (myTeam ? " against <b>" + esc(myTeam.name) + "</b>'s roster." : ". Pick your team above for add and drop calls.") + "</p>");
   }
@@ -553,15 +673,52 @@
       '<text x="' + (S - 8) + '" y="' + (S - pad + 13) + '" text-anchor="end">' + Math.round(hi) + "</text></svg>";
   }
 
+  function checkHtml(c) {
+    if (!c) return "<p class=\"muted\">This export has too few finished weeks to check the model against.</p>";
+    var better = c.missModel < c.missEspn - 0.1, worse = c.missModel > c.missEspn + 0.1;
+    return "<h3>Checked on this league, weeks " + c.weeks[0] + " to " + c.weeks[1] + '</h3><div class="cols"><div><div class="tiles">' +
+      tile(c.missModel, "average miss, model (points)") + tile(c.missEspn, "average miss, ESPN projection") +
+      tile(c.r2Model.toFixed(3), "score (R²), model") + tile(c.r2Espn.toFixed(3), "score (R²), ESPN projection") + "</div>" +
+      "<p>" + c.rows.toLocaleString() + " rostered player-weeks with a result. The model is " +
+      (better ? "closer than ESPN's projection." : worse ? "further off than ESPN's projection." : "level with ESPN's projection (within 0.1 points).") + "</p>" +
+      '<div class="table-scroll"><table class="grid"><thead><tr><th>Position</th><th class="num">Player-weeks</th><th class="num">Model miss</th><th class="num">ESPN miss</th></tr></thead><tbody>' +
+      c.byPos.map(function (r) {
+        return "<tr><td>" + esc(r.pos) + '</td><td class="num">' + r.rows + '</td><td class="num">' + fmt(r.missModel, 2) + '</td><td class="num">' + fmt(r.missEspn, 2) + "</td></tr>";
+      }).join("") + "</tbody></table></div></div><div>" + scatter(c.sample.map(function (r) { return { y: r.y, pred: r.pred, split: "test", name: r.name }; })) +
+      '<div class="legend"><span><i style="background:var(--accent-bright)"></i>One player-week</span><span>Dashed line: perfect prediction</span></div></div></div>';
+  }
+
+  function savedModels() {
+    var list = D.trained && D.trained.length ? D.trained : (SERVER ? SERVER.models : []);
+    if (!list.length) {
+      return '<div class="card" style="margin-bottom:24px"><h2>Saved neural networks</h2><p>No saved model (<code>.pkl</code>) was found in the repo root when this page was built.</p></div>';
+    }
+    function card(m) {
+      return '<div class="card" style="margin-bottom:24px"><h2>' + esc(m.label) + ' <span class="tag ' + (m.ready ? "test" : "train") + '">' + (m.ready ? "in use" : "not in use yet") + "</span></h2>" +
+        '<p class="muted"><code>' + esc(m.file) + "</code>" + (m.kind ? " · scikit-learn " + esc(m.kind) + (m.trainedWith ? " " + esc(m.trainedWith) : "") : "") + "</p>" +
+        (m.expects ? '<div class="tiles small">' + tile(m.expects, "inputs") + tile(m.hidden.join(" × "), "hidden units") +
+          tile(m.passes, "training passes") + (m.ready ? tile(m.scored + " / " + m.pool, "players scored") : "") + "</div>" : "") +
+        "<p>" + esc(m.status) + "</p>" + (m.bundle ? checkHtml(m.check) : "") +
+        (m.inputs.length ? "<details><summary>Input list: " + (m.bundle ? m.inputs.length + " inputs" : m.weeks + " week" + (m.weeks > 1 ? "s" : "") + " × " + m.inputs.length + " stats" +
+          (m.pastPoints && m.weeks > 1 ? " + " + (m.weeks - 1) + " past scores" : "")) + "</summary><p>" + esc(m.inputs.join(", ").replace(/projected_breakdown_/g, "")) + "</p></details>" : "") +
+        (m.note ? '<p class="muted" style="font-size:13px">' + esc(m.note) + "</p>" : "") + "</div>";
+    }
+    var live = list.filter(function (m) { return m.ready; }), idle = list.filter(function (m) { return !m.ready; });
+    return '<h2 class="section">Saved neural networks</h2><p class="muted">Trained once and saved in the repo. ' +
+      "They are loaded as they are, not retrained, and score whichever league the page is showing.</p>" +
+      live.map(card).join("") + (idle.length ? '<div class="cols">' + idle.map(card).join("") + "</div>" : "");
+  }
+
   function renderModel() {
-    var html = '<p class="muted">Both models are scikit-learn <code>MLPRegressor(random_state=1, max_iter=10000, tol=0.0001)</code> ' +
-      "with a 75/25 train/test split, as written in the notebooks, re-run on the export shown in the Export data tab.</p>";
+    var html = savedModels() + '<h2 class="section">Notebook models, re-run on this export</h2>' +
+      '<p class="muted">Both are scikit-learn <code>MLPRegressor(random_state=1, max_iter=10000, tol=0.0001)</code> ' +
+      "with a 75/25 train/test split, as written in the notebooks, trained again on the export shown in the Export data tab.</p>";
     D.models.forEach(function (m) {
       var k = m.metrics;
       html += '<div class="card" style="margin-bottom:24px"><h2>' + esc(m.title) + "</h2>" +
         '<p class="muted">From <code>' + esc(m.notebook) + "</code>. Reads <code>" + esc(m.source) + "</code>, predicts " + esc(m.target) +
         ", from " + m.columns.length + " inputs." +
-        (m.waiverScored ? " Scores " + m.waiverScored + " available players in the Model column." : "") + "</p>";
+        (m.waiverScored && MODEL === "model" ? " Scores " + m.waiverScored + " available players in the Model column." : "") + "</p>";
       if (!m.rows.length) { html += "<p>No usable rows in this export.</p></div>"; return; }
       if (k) {
         html += '<div class="cols"><div><div class="tiles">' +
@@ -603,6 +760,8 @@
           f.columns.length + " columns · " + (f.bytes / 1e6).toFixed(1) + " MB</span></summary><p>" + esc(f.columns.join(", ")) + "</p></details>";
       }).join("") + '<h3>Export notes</h3><ul class="plain">' +
       I.notes.map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("") + "</ul>" +
+      (I.seasons && I.seasons.length > 1 ? '<p class="muted" style="margin-top:14px">This export holds seasons ' + esc(I.seasons[0]) + " to " +
+        esc(I.seasons[I.seasons.length - 1]) + "; the page shows " + esc(L.season) + ".</p>" : "") +
       '<p class="muted" style="margin-top:14px">Page data built ' + esc(D.builtAt) + ".</p></div>" +
       '<div class="card"><h2>League settings</h2><p class="muted">' + esc(L.teamCount) + " teams · " + esc(L.scoringType) +
       " · " + (L.faab ? "FAAB bidding" : "waiver order, no bidding") + "</p><h3>Roster slots</h3><p>" +
@@ -610,6 +769,80 @@
       '<h3>Scoring rules</h3><div class="table-scroll tall"><table class="grid"><thead><tr><th>Rule</th><th class="num">Points</th></tr></thead><tbody>' +
       L.scoring.map(function (s) { return "<tr><td>" + esc(s.label) + '</td><td class="num">' + s.points + "</td></tr>"; }).join("") +
       "</tbody></table></div></div></div>";
+  }
+
+  // ---------------------------------------------------------------- leagues
+  //
+  // With the server running: switch between the leagues it has, or send in your own, either
+  // as the export's CSV files or as a league ID the server fetches from ESPN.
+
+  var ACCEPTED = ["league.csv", "settings.csv", "team.csv", "roster.csv", "waiver.csv", "lineup.csv", "weekly_roster.csv",
+    "activity.csv", "transaction.csv", "export_notes.txt"];
+  var NEEDED = ACCEPTED.slice(0, 5);
+  var chosen = [];
+
+  function goTo(key) { location.href = location.pathname + "?league=" + encodeURIComponent(key); }
+  function leagueStatus(text, bad) { $("league-status").textContent = text; $("league-status").className = "status" + (bad ? " bad" : ""); }
+
+  function showChosen(files) {
+    chosen = Array.prototype.filter.call(files, function (f) { return ACCEPTED.indexOf(f.name) >= 0; });
+    var have = chosen.map(function (f) { return f.name; });
+    var missing = NEEDED.filter(function (n) { return have.indexOf(n) < 0; });
+    $("league-file-list").innerHTML = chosen.map(function (f) {
+      return "<li>" + esc(f.name) + " · " + (f.size / 1e6).toFixed(1) + " MB</li>";
+    }).join("") + (missing.length ? '<li class="bad">Still needed: ' + esc(missing.join(", ")) + "</li>" : "");
+    $("league-upload").disabled = !chosen.length || missing.length > 0;
+    leagueStatus(files.length && !chosen.length ? "None of those are export files. Look for league.csv, team.csv, roster.csv and waiver.csv." : "", true);
+  }
+
+  function upload() {
+    var token = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+    $("league-upload").disabled = true;
+    var step = Promise.resolve();
+    chosen.forEach(function (f, i) {
+      step = step.then(function () {
+        leagueStatus("Uploading " + f.name + " (" + (i + 1) + " of " + chosen.length + ")…");
+        return fetch("/api/upload/" + token + "/" + f.name, { method: "PUT", body: f }).then(function (r) {
+          if (!r.ok) return r.json().then(function (b) { throw new Error(b.error || "Upload failed."); });
+        });
+      });
+    });
+    step.then(function () {
+      leagueStatus("Building the page and scoring players. A multi-season export can take a minute…");
+      return fetch("/api/upload/" + token + "/finish", { method: "POST" });
+    }).then(function (r) {
+      return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || "Build failed."); goTo(b.key); });
+    }).catch(function (err) { leagueStatus(err.message, true); $("league-upload").disabled = false; });
+  }
+
+  function wireLeagues() {
+    if (window.WAIVER_LOAD_ERROR) { $("league-line").textContent += " · " + window.WAIVER_LOAD_ERROR + " Showing the default league."; }
+    if (SERVER) {
+      $("league-pick").hidden = false;
+      $("league-pick").innerHTML = SERVER.leagues.map(function (l) {
+        return '<option value="' + esc(l.key) + '"' + (l.key === KEY ? " selected" : "") + ">" + esc(l.name) + " · " + esc(l.season) +
+          " week " + esc(l.week) + " · " + esc(l.source) + " " + esc((l.exportedAt || "").slice(0, 10)) + "</option>";
+      }).join("");
+      $("league-pick").addEventListener("change", function (e) { goTo(e.target.value); });
+      $("league-fetch-box").hidden = !SERVER.canFetch;
+      $("league-fetch").elements.season.value = D.league.season || new Date().getFullYear();
+    }
+    $("league-online").hidden = !SERVER;
+    $("league-offline").hidden = !!SERVER;
+    $("league-add").addEventListener("click", function () { $("league-dialog").showModal(); });
+    $("league-folder").addEventListener("change", function (e) { showChosen(e.target.files); });
+    $("league-files").addEventListener("change", function (e) { showChosen(e.target.files); });
+    $("league-upload").addEventListener("click", upload);
+    $("league-fetch").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var f = e.target.elements, button = e.target.querySelector("button");
+      button.disabled = true;
+      leagueStatus("Asking ESPN for the league, then building the page. This can take a minute…");
+      fetch("/api/fetch", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leagueId: f.leagueId.value, season: f.season.value, swid: f.swid.value, espnS2: f.espnS2.value }) })
+        .then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || "Fetch failed."); goTo(b.key); }); })
+        .catch(function (err) { leagueStatus(err.message, true); button.disabled = false; });
+    });
   }
 
   // ---------------------------------------------------------------- wiring
@@ -676,7 +909,8 @@
   $("scrim").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeDrawer(); });
 
-  $("league-line").textContent = "CSCI 4150 · " + D.league.name + " · week " + WEEK + " · export " + (D.inventory.exportedAt || "");
+  $("league-line").textContent = "CSCI 4150 · " + D.league.name + " · " + D.league.season + " week " + WEEK + " · export " + (D.inventory.exportedAt || "");
+  wireLeagues();
   renderChips();
   renderBoard();
   renderAsk();
@@ -684,9 +918,10 @@
   renderModel();
   renderData();
 
-  // Deep links: #model opens a tab, #player-<id> a player, #ask=<question> asks it (#team=<id>&ask=... sets the team first).
+  // Deep links: #model opens a tab, #my-league the league dialog, #player-<id> a player, #ask=<question> asks it (#team=<id>&ask=... sets the team first).
   var hash = decodeURIComponent(location.hash.slice(1));
-  if ($("tab-" + hash)) showTab(hash);
+  if (hash === "my-league") $("league-dialog").showModal();
+  else if ($("tab-" + hash)) showTab(hash);
   else if (hash.indexOf("player-") === 0) openPlayer(hash.slice(7));
   else if (hash.indexOf("ask=") >= 0) {
     var team = /team=([^&]+)/.exec(hash);

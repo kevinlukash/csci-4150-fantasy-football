@@ -1,0 +1,26 @@
+{
+  "Reciever.pkl": {
+    "label": "Receiver model",
+    "positions": ["WR", "TE"],
+    "weeks": 4,
+    "inputs": [
+      "projected_points",
+      "projected_avg_points",
+      "projected_breakdown_receivingYards",
+      "projected_breakdown_receivingReceptions",
+      "projected_breakdown_receivingTouchdowns"
+    ],
+    "pastPoints": true,
+    "confirmed": false,
+    "note": "Guessed from 2022_2026_Regression_Model.ipynb: its receiver preset has these 5 inputs, and 4 weeks of them plus 3 past scores is 23, the number this model expects. The notebook that saved the model is not in the repo, so this is unconfirmed."
+  },
+  "Quarterback.pkl": {
+    "label": "Quarterback model",
+    "positions": ["QB"],
+    "weeks": 4,
+    "inputs": [],
+    "pastPoints": true,
+    "confirmed": false,
+    "note": "Expects 27 inputs, which would be 4 weeks of 6 stats plus 3 past scores. Which 6 stats is not in the repo."
+  }
+}
