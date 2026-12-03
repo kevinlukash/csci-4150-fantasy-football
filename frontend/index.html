@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Waiver Wire Decider</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <div class="brand">
+      <p class="eyebrow" id="league-line"></p>
+      <h1>AI Waiver Wire Decider</h1>
+      <div class="league-bar">
+        <select id="league-pick" aria-label="League" hidden></select>
+        <button type="button" id="league-add">Use my league</button>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="players" aria-selected="true">Players</button>
+      <button role="tab" data-tab="league" aria-selected="false">League moves</button>
+      <button role="tab" data-tab="model" aria-selected="false">Model</button>
+      <button role="tab" data-tab="data" aria-selected="false">Export data</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="tab-players" class="tab">
+    <div class="split">
+      <div class="main-col">
+        <div class="controls">
+          <div id="pos-chips" class="chips" role="group" aria-label="Position"></div>
+          <input id="search" type="search" placeholder="Search player or team" aria-label="Search player or team">
+        </div>
+        <div class="controls minor">
+          <label class="check"><input type="checkbox" id="only-proj" checked> Has a projection this week</label>
+          <label class="check"><input type="checkbox" id="hide-injured"> Hide injured</label>
+          <span id="board-count" class="muted"></span>
+        </div>
+        <div class="table-scroll">
+          <table id="board" class="grid">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="board-foot" class="foot"></p>
+      </div>
+
+      <aside class="ask" aria-label="Ask about a waiver add">
+        <div class="ask-head">
+          <h2>Ask the decider <span id="ask-source" class="ask-source"></span></h2>
+          <label class="team-pick">My team
+            <select id="my-team" aria-label="My team"></select>
+          </label>
+        </div>
+        <div id="chat" class="chat" aria-live="polite"></div>
+        <div id="suggest" class="suggest"></div>
+        <form id="ask-form" class="ask-form">
+          <input id="ask-input" type="text" autocomplete="off" placeholder="Who should I pick up at tight end?" aria-label="Your question">
+          <button type="submit">Ask</button>
+        </form>
+      </aside>
+    </div>
+  </section>
+
+  <section id="tab-league" class="tab" hidden></section>
+  <section id="tab-model" class="tab" hidden></section>
+  <section id="tab-data" class="tab" hidden></section>
+</main>
+
+<aside id="drawer" class="drawer" hidden aria-label="Player detail">
+  <button id="drawer-close" class="close" aria-label="Close player detail">Close</button>
+  <div id="drawer-body"></div>
+</aside>
+<div id="scrim" class="scrim" hidden></div>
+
+<dialog id="league-dialog" aria-labelledby="league-dialog-title">
+  <form method="dialog" class="dialog-head">
+    <h2 id="league-dialog-title">Use my ESPN league</h2>
+    <button class="close" aria-label="Close">Close</button>
+  </form>
+  <div id="league-offline" hidden>
+    <p>Loading your own league needs the local server, because the trained models run in Python. From the repo root run:</p>
+    <pre><code>uv run --no-project --with scikit-learn==1.6.1 --with requests python frontend/server.py</code></pre>
+    <p>Then open <a href="http://127.0.0.1:8150">http://127.0.0.1:8150</a> and choose <b>Use my league</b> again.</p>
+  </div>
+  <div id="league-online" hidden>
+    <section>
+      <h3>Upload an export</h3>
+      <p class="muted">Choose the folder <code>export_football.py</code> wrote for your league. The files stay on this computer.</p>
+      <div class="row">
+        <label class="filebtn">Choose the export folder<input type="file" id="league-folder" webkitdirectory multiple hidden></label>
+        <label class="filebtn alt">or pick the CSV files<input type="file" id="league-files" accept=".csv,.txt" multiple hidden></label>
+      </div>
+      <ul id="league-file-list" class="plain"></ul>
+      <button type="button" id="league-upload" class="primary" disabled>Build my league</button>
+    </section>
+    <section id="league-fetch-box">
+      <h3>Or fetch it from ESPN</h3>
+      <p class="muted">The league ID is the number after <code>leagueId=</code> in your league's address. A private league also needs the
+        <code>SWID</code> and <code>espn_s2</code> cookies from espn.com; they are sent to ESPN for this one request and not saved.</p>
+      <form id="league-fetch" class="grid-form">
+        <label>League ID<input name="leagueId" inputmode="numeric" required></label>
+        <label>Season<input name="season" inputmode="numeric" required></label>
+        <label>SWID (with its braces)<input name="swid" type="password" autocomplete="off"></label>
+        <label>espn_s2<input name="espnS2" type="password" autocomplete="off"></label>
+        <button type="submit" class="primary">Fetch and build</button>
+      </form>
+    </section>
+    <p id="league-status" class="status" role="status"></p>
+  </div>
+</dialog>
+
+<p id="missing" class="wrap missing" hidden>
+  No data yet. From the repo root run
+  <code>uv run --no-project --with scikit-learn python frontend/build_data.py</code>
+  and reload this page.
+</p>
+
+<script src="data.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>
