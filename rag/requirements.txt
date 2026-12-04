@@ -1,0 +1,6 @@
+numpy>=1.26
+pandas>=2.1
+sentence-transformers>=3.0
+anthropic>=2.13
+openai>=3.58
+ollama>=0.6
