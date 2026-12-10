@@ -134,6 +134,19 @@ answer, evidence = rag.ask("Who should I pick up at RB?", generator=llm, season=
 
 Players with no text get an all-zero vector. If 384 dims is too many, add a `Linear(384, 16)` layer in the NN, or use only the last 7 dims.
 
+### Connecting to the waiver wire page
+
+`rag/__init__.py` is the bridge to `frontend/server.py`. Once `index/` is built, start the server
+from the repo root with the extra packages and the page shows **Injury RAG connected**:
+
+```bash
+uv run --no-project --with scikit-learn==1.6.1 --with requests --with sentence-transformers --with pandas python frontend/server.py
+```
+
+The page's ranking rule still makes every add and drop call. The bridge adds the latest report on
+each player an answer names (use B) and fills the Injury report in the player drawer, always with
+`before_week` set to the league's current week. See `frontend/README.md` for details.
+
 ## 7. ⚠️ Avoiding data leakage
 
 When predicting week `w`, **use only text from before week `w`**. `player_features(…, week=w)` and `retrieve(…, before_week=w)` already keep only documents with `week < w` (default lookback: 2 weeks, configurable). When generating training rows, pass **each row's own week**.
@@ -141,6 +154,7 @@ When predicting week `w`, **use only text from before week `w`**. `player_featur
 ## 8. Layout
 
 ```
+__init__.py    bridge to the waiver wire page (frontend/server.py)
 fantasy_rag/
   config.py    all tunable parameters (model, chunk size, column mapping…)
   loader.py    read csv/jsonl/txt → Document

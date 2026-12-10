@@ -11,14 +11,24 @@ What it adds over opening index.html directly:
     send in their own: upload the CSVs export_football.py wrote, or give a league ID
     and the server runs the export. Each league is built with build_data.py and scored
     by the saved models in the repo root (see trained.py).
-  * The injury RAG. If a module named `rag` can be imported from the repo root (or the
-    one named in WAIVER_RAG="module"), questions and injury reports go to it. Without
-    one the page says so and answers from the export alone. Contract:
+  * The injury RAG. The repo's rag/ folder is imported as the module `rag` (or the one
+    named in WAIVER_RAG="module"). The page's rule still makes every add and drop call;
+    the RAG adds the injury news behind it and fills each player's injury report. It needs
+    an index (rag/scripts/build_index.py) and two more packages:
+
+        uv run --no-project --with scikit-learn==1.6.1 --with requests \
+            --with sentence-transformers --with pandas python frontend/server.py
+
+    Without them the page says the RAG is not connected and answers from the export alone.
+    Contract:
 
         answer(question: str, context: dict) -> str | {"text": str, "sources": [str | {"title", "url"}]}
         injury_report(player: dict, context: dict) -> same        (optional)
+        ready() -> (bool, str)        (optional) whether it can answer, and why not
+        warm()                        (optional) called once in the background at start
 
-    context = {"league": {...}, "week": int, "team": {...} | None, "players": [...]}
+    context = {"league": {...}, "week": int, "team": {...} | None, "players": [...],
+               "mentioned": [names of the players the page's answer is about]}
 
 It listens on this machine only. ESPN cookies sent for a league fetch are passed to
 ESPN, kept in memory for that one request, and never written to disk or logged.
@@ -172,15 +182,20 @@ def fetch_from_espn(league_id: int, year: int, swid: str, espn_s2: str) -> str:
 
 
 def find_rag():
+    """The RAG module, or None with the reason it cannot be used."""
     name = os.environ.get("WAIVER_RAG", "rag")
     try:
         module = importlib.import_module(name)
-    except ImportError:
-        return None
-    return module if callable(getattr(module, "answer", None)) else None
+    except ImportError as exc:
+        return None, f"module {name} could not be imported ({exc})"
+    if not callable(getattr(module, "answer", None)):
+        return None, f"module {name} has no answer()"
+    ready = getattr(module, "ready", None)
+    ok, note = ready() if callable(ready) else (True, "")
+    return (module if ok else None), note
 
 
-RAG = find_rag()
+RAG, RAG_NOTE = find_rag()
 
 
 def rag_reply(result) -> dict:
@@ -189,11 +204,11 @@ def rag_reply(result) -> dict:
     return {"text": str(result or ""), "sources": []}
 
 
-def rag_context(key: str, team_id) -> dict:
+def rag_context(key: str, team_id, mentioned=()) -> dict:
     data = json.loads(page_data(key))
     team = next((t for t in data["league"]["teams"] if t["id"] == team_id), None)
     return {"league": {k: v for k, v in data["league"].items() if k != "teams"}, "week": data["league"]["week"],
-            "team": team, "players": data["players"]}
+            "team": team, "players": data["players"], "mentioned": [str(name) for name in mentioned][:5]}
 
 
 def status() -> dict:
@@ -205,7 +220,7 @@ def status() -> dict:
         "server": True,
         "leagues": leagues,
         "models": models,
-        "rag": {"connected": RAG is not None, "module": getattr(RAG, "__name__", None),
+        "rag": {"connected": RAG is not None, "module": getattr(RAG, "__name__", None), "note": RAG_NOTE,
                 "injuryReports": callable(getattr(RAG, "injury_report", None))},
         "canFetch": importlib.util.find_spec("requests") is not None,
     }
@@ -300,7 +315,8 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/ask":
                 if RAG is None:
                     return self.fail("No RAG system is connected.", HTTPStatus.NOT_IMPLEMENTED)
-                context = rag_context(str(body.get("key") or ""), body.get("team"))
+                players = body.get("players") if isinstance(body.get("players"), list) else []
+                context = rag_context(str(body.get("key") or ""), body.get("team"), players)
                 return self.send_json(rag_reply(RAG.answer(str(body.get("question") or ""), context)))
         except KeyError:
             return self.fail("That league is not on this server.", HTTPStatus.NOT_FOUND)
@@ -318,7 +334,9 @@ def main():
     found = status()
     print(f"Waiver wire page: http://127.0.0.1:{PORT}")
     print(f"Leagues: {len(found['leagues'])}  |  saved models: " + (", ".join(m["file"] for m in found["models"]) or "none")
-          + "  |  RAG: " + (found["rag"]["module"] if found["rag"]["connected"] else "not connected"))
+          + "  |  RAG: " + ("connected, " + RAG_NOTE if RAG is not None else "not connected, " + RAG_NOTE))
+    if callable(getattr(RAG, "warm", None)):
+        threading.Thread(target=RAG.warm, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 
 

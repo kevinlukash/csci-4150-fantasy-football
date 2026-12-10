@@ -230,7 +230,7 @@
     if (!p.injury || p.injury === "ACTIVE" || p.injury === "NORMAL") return "No injury designation in this export.";
     return "Listed <b>" + esc(INJURY_WORDS[p.injury] || p.injury.replace(/_/g, " ").toLowerCase()) + "</b> in this export.";
   }
-  var RAG_OFF = SERVER ? "The injury RAG is not connected to the server yet, so this is ESPN's designation from the export."
+  var RAG_OFF = SERVER ? "The injury RAG is not connected to the server, so this is ESPN's designation from the export."
     : "From the league export. Run the local server with the injury RAG connected for a fuller report.";
   function injuryText(p) {
     return "<p>" + injuryLine(p) + '</p><p class="source">' + (RAG && SERVER.rag.injuryReports ? "Asking the injury RAG…" : RAG_OFF) + "</p>";
@@ -390,8 +390,10 @@
     return bits.join(", ");
   }
 
+  var picked = [];   // names of the players the current answer shows, for the injury RAG
   function pick(p, opts) {
     opts = opts || {};
+    if (picked.indexOf(p.name) < 0) picked.push(p.name);
     var avail = !!byId[p.id];
     var sub = [p.pos + " · " + p.team];
     if (avail && oppText(p)) sub.push(oppText(p));
@@ -494,7 +496,7 @@
     var p = entry.p;
     return pick(p) + "<p>" + injuryLine(p) + "</p>" +
       (p.outlook ? "<p>ESPN's week " + p.outlookWeek + " note: " + esc(p.outlook) + "</p>" : "") +
-      '<p class="note">' + RAG_OFF + "</p>";
+      (RAG ? "" : '<p class="note">' + RAG_OFF + "</p>");
   }
 
   function compare(a, b) {
@@ -554,35 +556,43 @@
       esc((pool("WR")[0] || D.players[0]).name) + "?”), two players to compare, “who should I drop?”, or “who's trending?”.</p>";
   }
 
-  function say(cls, html) {
+  function say(cls, html, stay) {
     var el = document.createElement("div");
     el.className = "msg " + cls;
     el.innerHTML = html;
     $("chat").appendChild(el);
-    $("chat").scrollTop = cls === "bot" ? el.offsetTop - 8 : $("chat").scrollHeight;
+    if (!stay) $("chat").scrollTop = cls === "bot" ? el.offsetTop - 8 : $("chat").scrollHeight;
   }
 
-  // Where an answer comes from, most capable first: a custom window.WAIVER_ASK, then the RAG on
-  // the server, then the rules above. Anything that fails or returns nothing falls through.
-  function remote(q) {
-    var context = { week: WEEK, team: myTeam, available: D.players, league: D.league };
-    if (typeof window.WAIVER_ASK === "function") return Promise.resolve().then(function () { return window.WAIVER_ASK(q, context); });
-    if (!RAG) return Promise.resolve(null);
-    return fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: KEY, question: q, team: myTeam ? myTeam.id : null }) })
-      .then(function (r) { return r.ok ? r.json() : null; });
+  // The rules above make every call. A custom window.WAIVER_ASK can replace the answer. With the
+  // injury RAG connected, the reports on the players an answer names are added under it; an answer
+  // that names nobody (a declined question, the help text) gets nothing added.
+  function ragNews(q, names) {
+    fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: KEY, question: q, team: myTeam ? myTeam.id : null, players: names }) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (reply) {
+        if (!reply || !reply.text) return;
+        say("bot", '<p class="note">Injury news on these players, from the RAG (reports from before week ' + WEEK + "):</p>" +
+          paragraphs(reply.text) + sourcesHtml(reply.sources), true);
+      }).catch(function () { /* the answer above stands on its own */ });
   }
   function ask(q) {
     q = q.trim();
     if (!q) return;
     say("user", esc(q));
-    var local = answer(q);
-    if (typeof window.WAIVER_ASK !== "function" && !RAG) { say("bot", local); return; }
-    remote(q).then(function (reply) {
-      var text = reply && typeof reply === "object" ? reply.text : reply;
-      if (!text) { say("bot", local); return; }
-      say("bot", paragraphs(text) + sourcesHtml(reply.sources) + (RAG ? '<p class="note">Answered by the RAG system.</p>' : ""));
-    }).catch(function () { say("bot", local); });
+    picked = [];
+    var local = answer(q), names = picked.slice(0, 5);
+    if (typeof window.WAIVER_ASK === "function") {
+      var context = { week: WEEK, team: myTeam, available: D.players, league: D.league };
+      Promise.resolve().then(function () { return window.WAIVER_ASK(q, context); }).then(function (reply) {
+        var text = reply && typeof reply === "object" ? reply.text : reply;
+        say("bot", text ? paragraphs(text) + sourcesHtml(reply.sources) : local);
+      }).catch(function () { say("bot", local); });
+      return;
+    }
+    say("bot", local);
+    if (RAG && names.length) ragNews(q, names);
   }
 
   function setTeam(id) {
@@ -601,7 +611,8 @@
     }).join("");
     setTeam(saved);
     $("suggest").innerHTML = EXAMPLES.map(function (e) { return '<button type="button">' + esc(e) + "</button>"; }).join("");
-    $("ask-source").textContent = RAG ? "RAG connected" : "Rules only · RAG not connected";
+    $("ask-source").textContent = RAG ? "Injury RAG connected" : "Rules only · RAG not connected";
+    $("ask-source").title = SERVER && SERVER.rag && SERVER.rag.note ? "Injury RAG: " + SERVER.rag.note : "";
     $("ask-source").className = "ask-source" + (RAG ? " on" : "");
     say("bot", "<p>Ask who to pick up or drop in week " + WEEK + ". I rank the " + D.players.length +
       " available players from the league export" + (myTeam ? " against <b>" + esc(myTeam.name) + "</b>'s roster." : ". Pick your team above for add and drop calls.") + "</p>");
