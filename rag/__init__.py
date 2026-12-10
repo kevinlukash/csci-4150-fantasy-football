@@ -26,8 +26,6 @@ HERE = Path(__file__).resolve().parent
 INDEX = Path(os.environ.get("WAIVER_RAG_INDEX") or HERE / "index")
 NEEDS = {"numpy": "numpy", "pandas": "pandas", "sentence_transformers": "sentence-transformers"}
 QUERY = "{name} injury status, role, usage, matchup outlook"   # the query FantasyRAG.build_prompt uses
-STATUS_WORDS = [(1.0, "On injured reserve"), (0.9, "Out"), (0.75, "Doubtful"), (0.4, "Questionable"),
-                (0.25, "Limited"), (0.0, "No designation")]
 
 _lock = threading.Lock()
 _rag = None
@@ -95,13 +93,14 @@ def _notes(name: str, context: dict, k: int) -> tuple[str | None, list]:
     return who, sorted(hits, key=lambda hit: -(hit[0].metadata.get("week") or 0))
 
 
-def _status(text: str) -> str:
-    stated = re.search(r"\bstatus: ([^.]{2,40})\.", text)      # written by scripts/convert_injury_report.py
-    if stated:
-        return stated.group(1).strip()
-    from .fantasy_rag.rag import _injury_score
-    score = _injury_score(text)
-    return next(word for level, word in STATUS_WORDS if score >= level)
+def _stated(text: str) -> str | None:
+    """The status a note states outright ("... status: Out."), as the converters in scripts/ write it.
+
+    A note without one gets no status at all. Guessing it from words in the text would flag a
+    healthy quarterback because his note says a teammate went on IR.
+    """
+    found = re.search(r"\bstatus: ([^.]{2,40})\.", text)
+    return found.group(1).strip() if found else None
 
 
 def statuses(names: list, context: dict) -> dict:
@@ -109,8 +108,9 @@ def statuses(names: list, context: dict) -> dict:
 
     level is the same 0 to 1 scale as the rag_injury_status feature (0.4 questionable, 0.75 doubtful,
     0.9 out, 1.0 injured reserve), and the same window applies: reports from the last
-    feature_lookback_weeks weeks before the league's current week. Players with no report in
-    that window are left out. The page treats 0.75 and up as not expected to play.
+    feature_lookback_weeks weeks before the league's current week. Only a status a report states
+    outright counts, and players with none in that window are left out. The page treats 0.75
+    and up as not expected to play.
     """
     from .fantasy_rag.rag import _injury_score
     rag = _load()
@@ -119,27 +119,21 @@ def statuses(names: list, context: dict) -> dict:
     found = {}
     for name in names:
         recent = [doc for doc in _docs.get(_norm(name), [])
-                  if doc.metadata.get("season") in (None, season)
+                  if _stated(doc.text) and doc.metadata.get("season") in (None, season)
                   and (week is None or doc.metadata.get("week") is None or earliest <= doc.metadata["week"] < week)]
         if not recent:
             continue
         latest = max(doc.metadata.get("week") or 0 for doc in recent)
-        best = None
-        for doc in recent:
-            if (doc.metadata.get("week") or 0) != latest:
-                continue
-            status = _status(doc.text)
-            stated = re.search(r"\bstatus: ", doc.text) is not None
-            level = _injury_score(status if stated else doc.text)
-            if best is None or level > best["level"]:
-                best = {"status": status, "level": level, "week": latest}
-        found[str(name)] = best
+        levels = [(_injury_score(_stated(doc.text)), _stated(doc.text)) for doc in recent
+                  if (doc.metadata.get("week") or 0) == latest]
+        level, status = max(levels)
+        found[str(name)] = {"status": status, "level": level, "week": latest}
     return found
 
 
-def _body(text: str, limit: int) -> str:
-    """The note without the 'Name (POS, TEAM) status: X.' prefix, cut at a sentence end."""
-    text = re.sub(r"^.{0,80}?\bstatus: [^.]{2,40}\.\s*", "", text.strip())
+def _body(text: str, limit: int, who: str) -> str:
+    """The note without its 'Name (POS, TEAM) status: X.' prefix, cut at a sentence end."""
+    text = re.sub(r"^" + re.escape(who) + r" \([^()]{0,20}\)\s*(status: [^.]{2,40}\.)?\s*", "", text.strip())
     if len(text) <= limit:
         return text
     cut = text[:limit]
@@ -156,7 +150,7 @@ def _sources(hits) -> list[str]:
     seen = []
     for doc, _ in hits:
         kind = str(doc.metadata.get("source") or "note").replace("_", " ")
-        line = f"{kind.capitalize()}, {_week(doc)} ({doc.metadata.get('file', 'index')})"
+        line = f"{kind[:1].upper()}{kind[1:]} ({doc.metadata.get('file', 'index')}, labeled {_week(doc)})"
         if line not in seen:
             seen.append(line)
     return seen
@@ -181,9 +175,11 @@ def injury_report(player: dict, context: dict) -> dict:
     if not hits:
         return {"text": f"No news on {name} in the loaded reports from before week {context.get('week')}.", "sources": []}
     latest = hits[0][0]
-    lines = [f"{_status(latest.text)} in the latest report ({_week(latest)})."]
-    lines.append(_written(who, context, k=4) or _body(latest.text, 420))
-    earlier = [f"{_week(doc)}: {_status(doc.text)}" for doc, _ in hits[1:] if doc.metadata.get("week") != latest.metadata.get("week")]
+    status = _stated(latest.text)
+    lines = [f"{status} in the latest report ({_week(latest)})." if status else f"Latest note ({_week(latest)}):"]
+    lines.append(_written(who, context, k=4) or _body(latest.text, 420, who))
+    earlier = [f"{_week(doc)}: {_stated(doc.text)}" for doc, _ in hits[1:]
+               if _stated(doc.text) and doc.metadata.get("week") != latest.metadata.get("week")]
     if earlier:
         lines.append("Before that: " + "; ".join(dict.fromkeys(earlier)) + ".")
     return {"text": "\n".join(lines), "sources": _sources(hits)}
@@ -200,7 +196,8 @@ def answer(question: str, context: dict) -> dict:
         who, hits = _notes(str(name), context, k=2)
         if hits:
             latest = hits[0][0]
-            lines.append(f"{name}: {_status(latest.text)} ({_week(latest)}). "
-                         + (_written(who, context, k=2) or _body(latest.text, 240)))
+            status = _stated(latest.text)
+            lines.append((f"{name}: {status} ({_week(latest)}). " if status else f"{name} ({_week(latest)}): ")
+                         + (_written(who, context, k=2) or _body(latest.text, 240, who)))
             used.extend(hits)
     return {"text": "\n".join(lines), "sources": _sources(used)}

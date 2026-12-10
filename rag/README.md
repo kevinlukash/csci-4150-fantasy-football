@@ -41,7 +41,14 @@ The embedding model (`BAAI/bge-small-en-v1.5`, ~130MB) downloads automatically o
 
 ## 4. Quick start
 
-Data is not committed (see section 5), so first put your own files into `data/raw/`, then:
+Data is not committed (see section 5). The quickest source is a league export, which already holds
+ESPN's weekly note on every available player:
+
+```bash
+python scripts/notes_from_export.py ../exports/<an export folder>   # writes data/raw/espn_notes.csv
+```
+
+Or put your own files into `data/raw/`. Then:
 
 ```bash
 python scripts/build_index.py      # reads data/raw/, saves the index to index/
@@ -168,6 +175,7 @@ fantasy_rag/
 scripts/
   build_index.py   build the index
   convert_injury_report.py  copied injury-report .txt -> CSV
+  notes_from_export.py      ESPN's weekly notes in a league export -> CSV
   demo.py          demo (no LLM)
   demo_llm.py      LLM generation demo (--provider ollama / claude / openai)
 data/raw/      your real data
