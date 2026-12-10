@@ -58,9 +58,10 @@ Every `*.pkl` in the repo root is loaded as it is, not retrained.
 The team's RAG lives in `rag/` (see `rag/README.md`) and the server imports that folder as
 the module `rag`. To connect it:
 
-1. Build an index from your injury reports: put them in `rag/data/raw/` and run
-   `python scripts/build_index.py` from `rag/`. The reports are not in the repo, so each
-   person builds their own index. A different folder can be named in `WAIVER_RAG_INDEX`.
+1. Build an index, from `rag/`. `python scripts/notes_from_export.py ../exports/<folder>` turns
+   the ESPN notes inside an export into `rag/data/raw/espn_notes.csv`; injury report files can
+   go in `rag/data/raw/` too. Then run `python scripts/build_index.py`. The index is not in the
+   repo, so each person builds their own. A different folder can be named in `WAIVER_RAG_INDEX`.
 2. Start the server with the two packages the RAG needs:
 
 ```
