@@ -12,8 +12,10 @@ What it adds over opening index.html directly:
     and the server runs the export. Each league is built with build_data.py and scored
     by the saved models in the repo root (see trained.py).
   * The injury RAG. The repo's rag/ folder is imported as the module `rag` (or the one
-    named in WAIVER_RAG="module"). The page's rule still makes every add and drop call;
-    the RAG adds the injury news behind it and fills each player's injury report. It needs
+    named in WAIVER_RAG="module"). The page's rule still makes every add and drop call.
+    The RAG's latest injury status counts in that rule (a player its reports say is out
+    is not recommended), and it adds the news behind each answer and fills each player's
+    injury report. It needs
     an index (rag/scripts/build_index.py) and two more packages:
 
         uv run --no-project --with scikit-learn==1.6.1 --with requests \
@@ -24,6 +26,7 @@ What it adds over opening index.html directly:
 
         answer(question: str, context: dict) -> str | {"text": str, "sources": [str | {"title", "url"}]}
         injury_report(player: dict, context: dict) -> same        (optional)
+        statuses(names: list[str], context: dict) -> {name: {"status", "level", "week"}}   (optional)
         ready() -> (bool, str)        (optional) whether it can answer, and why not
         warm()                        (optional) called once in the background at start
 
@@ -208,7 +211,15 @@ def rag_context(key: str, team_id, mentioned=()) -> dict:
     data = json.loads(page_data(key))
     team = next((t for t in data["league"]["teams"] if t["id"] == team_id), None)
     return {"league": {k: v for k, v in data["league"].items() if k != "teams"}, "week": data["league"]["week"],
-            "team": team, "players": data["players"], "mentioned": [str(name) for name in mentioned][:5]}
+            "team": team, "players": data["players"], "mentioned": [str(name) for name in mentioned][:8]}
+
+
+def rag_statuses(key: str) -> dict:
+    """The RAG's latest injury status for every player in a league: the available pool and the rosters."""
+    data = json.loads(page_data(key))
+    names = {p["name"] for p in data["players"]} | {r["name"] for t in data["league"]["teams"] for r in t["roster"]}
+    context = {"league": {k: v for k, v in data["league"].items() if k != "teams"}, "week": data["league"]["week"]}
+    return {"week": data["league"]["week"], "players": RAG.statuses(sorted(names), context)}
 
 
 def status() -> dict:
@@ -221,7 +232,8 @@ def status() -> dict:
         "leagues": leagues,
         "models": models,
         "rag": {"connected": RAG is not None, "module": getattr(RAG, "__name__", None), "note": RAG_NOTE,
-                "injuryReports": callable(getattr(RAG, "injury_report", None))},
+                "injuryReports": callable(getattr(RAG, "injury_report", None)),
+                "statuses": callable(getattr(RAG, "statuses", None))},
         "canFetch": importlib.util.find_spec("requests") is not None,
     }
 
@@ -265,6 +277,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(status())
             if url.path == "/api/league":
                 return self.send_json(page_data(parse_qs(url.query).get("key", [""])[0]))
+            if url.path == "/api/injuries":
+                if not callable(getattr(RAG, "statuses", None)):
+                    return self.fail("No injury RAG is connected.", HTTPStatus.NOT_IMPLEMENTED)
+                return self.send_json(rag_statuses(parse_qs(url.query).get("key", [""])[0]))
             if url.path == "/api/injury":
                 query = parse_qs(url.query)
                 if RAG is None or not callable(getattr(RAG, "injury_report", None)):

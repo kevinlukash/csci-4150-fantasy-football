@@ -143,9 +143,10 @@ from the repo root with the extra packages and the page shows **Injury RAG conne
 uv run --no-project --with scikit-learn==1.6.1 --with requests --with sentence-transformers --with pandas python frontend/server.py
 ```
 
-The page's ranking rule still makes every add and drop call. The bridge adds the latest report on
-each player an answer names (use B) and fills the Injury report in the player drawer, always with
-`before_week` set to the league's current week. See `frontend/README.md` for details.
+The page's ranking rule still makes every add and drop call. The bridge feeds it each player's
+latest injury status (a player whose report says out, doubtful or IR is not recommended), adds the
+latest report on each player an answer names (use B), and fills the Injury report in the player
+drawer, always with `before_week` set to the league's current week. See `frontend/README.md`.
 
 ## 7. ⚠️ Avoiding data leakage
 

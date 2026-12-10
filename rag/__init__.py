@@ -3,6 +3,7 @@
 frontend/server.py imports this folder as the module `rag` and calls:
 
     ready()                         -> (ok, note)            is there an index, and are the packages installed?
+    statuses(names, context)        -> {name: {...}}         each player's latest injury status
     injury_report(player, context)  -> {"text", "sources"}   one player's news
     answer(question, context)       -> {"text", "sources"}   news on the players an answer is about
 
@@ -31,6 +32,7 @@ STATUS_WORDS = [(1.0, "On injured reserve"), (0.9, "Out"), (0.75, "Doubtful"), (
 _lock = threading.Lock()
 _rag = None
 _names: dict[str, str] = {}     # normalized name -> the spelling used in the index
+_docs: dict[str, list] = {}     # normalized name -> that player's passages
 _generator = None
 
 
@@ -59,6 +61,7 @@ def _load():
                 player = doc.metadata.get("player")
                 if player:
                     _names.setdefault(_norm(player), player)
+                    _docs.setdefault(_norm(player), []).append(doc)
             wanted = os.environ.get("WAIVER_RAG_LLM", "").strip()
             try:
                 _generator = getattr(fantasy_rag, wanted)() if wanted.endswith("Generator") else None
@@ -99,6 +102,39 @@ def _status(text: str) -> str:
     from .fantasy_rag.rag import _injury_score
     score = _injury_score(text)
     return next(word for level, word in STATUS_WORDS if score >= level)
+
+
+def statuses(names: list, context: dict) -> dict:
+    """Each named player's status in his latest report: {name: {"status", "level", "week"}}.
+
+    level is the same 0 to 1 scale as the rag_injury_status feature (0.4 questionable, 0.75 doubtful,
+    0.9 out, 1.0 injured reserve), and the same window applies: reports from the last
+    feature_lookback_weeks weeks before the league's current week. Players with no report in
+    that window are left out. The page treats 0.75 and up as not expected to play.
+    """
+    from .fantasy_rag.rag import _injury_score
+    rag = _load()
+    season, week = _number((context.get("league") or {}).get("season")), _number(context.get("week"))
+    earliest = None if week is None else week - rag.cfg.feature_lookback_weeks
+    found = {}
+    for name in names:
+        recent = [doc for doc in _docs.get(_norm(name), [])
+                  if doc.metadata.get("season") in (None, season)
+                  and (week is None or doc.metadata.get("week") is None or earliest <= doc.metadata["week"] < week)]
+        if not recent:
+            continue
+        latest = max(doc.metadata.get("week") or 0 for doc in recent)
+        best = None
+        for doc in recent:
+            if (doc.metadata.get("week") or 0) != latest:
+                continue
+            status = _status(doc.text)
+            stated = re.search(r"\bstatus: ", doc.text) is not None
+            level = _injury_score(status if stated else doc.text)
+            if best is None or level > best["level"]:
+                best = {"status": status, "level": level, "week": latest}
+        found[str(name)] = best
+    return found
 
 
 def _body(text: str, limit: int) -> str:
@@ -160,7 +196,7 @@ def answer(question: str, context: dict) -> dict:
     says nothing when no player is named, so a question the page declines stays declined.
     """
     lines, used = [], []
-    for name in list(context.get("mentioned") or [])[:5]:
+    for name in list(context.get("mentioned") or [])[:8]:
         who, hits = _notes(str(name), context, k=2)
         if hits:
             latest = hits[0][0]
