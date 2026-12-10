@@ -55,19 +55,45 @@ Every `*.pkl` in the repo root is loaded as it is, not retrained.
 
 ## Injury RAG
 
-The server looks for a Python module named `rag` in the repo root (or the one named in
-the `WAIVER_RAG` environment variable) with:
+The team's RAG lives in `rag/` (see `rag/README.md`) and the server imports that folder as
+the module `rag`. To connect it:
+
+1. Build an index from your injury reports: put them in `rag/data/raw/` and run
+   `python scripts/build_index.py` from `rag/`. The reports are not in the repo, so each
+   person builds their own index. A different folder can be named in `WAIVER_RAG_INDEX`.
+2. Start the server with the two packages the RAG needs:
+
+```
+uv run --no-project --with scikit-learn==1.6.1 --with requests --with sentence-transformers --with pandas python frontend/server.py
+```
+
+The start-up line then reads `RAG: connected` and the ask panel shows **Injury RAG connected**.
+Without an index or the packages, the line says what is missing and the page uses ESPN's
+injury designation from the export.
+
+What changes on the page when it is connected:
+
+- **Ask panel.** The page's rule still makes every add and drop call. Under each answer the
+  RAG adds the latest report on the players that answer names, with its sources. An answer
+  that names nobody (a declined question, the help text) gets nothing added.
+- **Player drawer.** Each player's Injury report is the RAG's: latest status, the report
+  text, and earlier statuses.
+- Only reports from before the league's current week are used, so an older export never
+  shows news from its own future.
+- Reports are quoted as they are. Set `WAIVER_RAG_LLM` to the name of a `fantasy_rag`
+  generator, such as `OllamaGenerator`, to have it write the summary (see `rag/README.md`).
+
+Any other module can stand in for it (`WAIVER_RAG=<module>`) if it has:
 
 ```python
 def answer(question: str, context: dict) -> str | dict: ...          # required
 def injury_report(player: dict, context: dict) -> str | dict: ...    # optional
+def ready() -> tuple[bool, str]: ...                                 # optional: can it answer, and why not
 ```
 
 A dict reply is `{"text": "...", "sources": ["...", {"title": "...", "url": "https://..."}]}`.
-`context` is `{"league", "week", "team", "players"}` for the league on screen. When the
-module is there, the ask panel sends questions to `answer`, each player's Injury report
-is filled by `injury_report`, and both show their sources. When it is not, the page
-says so and uses ESPN's injury designation from the export.
+`context` is `{"league", "week", "team", "players", "mentioned"}` for the league on screen;
+`mentioned` is the names of the players the page's answer is about.
 
 | Tab | Shows | Comes from |
 | --- | --- | --- |
@@ -85,7 +111,7 @@ Pick your team, then ask in plain words: a position ("my tight end got injured,
 who should I pick up?"), a player ("should I add Tyjae Spears?"), two players to
 compare, "who should I add for my team?", "who should I drop?" or "who's trending?".
 
-Without a RAG connected, answers come from the export only, with no API key:
+Answers come from the export, with no API key. The injury RAG, when connected, adds news under them:
 
 - Available players are ranked on 60% this week's ESPN projection and 40% season
   average. The average counts for at most 1.5x the projection, so one big game
@@ -95,7 +121,7 @@ Without a RAG connected, answers come from the export only, with no API key:
   a starter on a bye is not suggested as a drop.
 - Players listed out, doubtful or on IR are left off.
 
-A page-side alternative to the server RAG: define `window.WAIVER_ASK(question, context)` before
+To replace the built-in answer, define `window.WAIVER_ASK(question, context)` before
 `app.js` loads. It gets the question plus `{week, team, available, league}` and
 returns text or a promise of text; if it throws, the built-in answer is shown.
 
