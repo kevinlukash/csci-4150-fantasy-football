@@ -23,6 +23,15 @@
         window.WAIVER_DATA = body;
       });
     });
+  }).then(function () {
+    // With the injury RAG connected, its latest status for each player comes along before the
+    // page starts, so the recommendations can leave out players its reports say are out.
+    var s = window.WAIVER_SERVER, d = window.WAIVER_DATA;
+    if (!s || !s.rag || !s.rag.connected || !s.rag.statuses || !d) return;
+    return fetch("/api/injuries?key=" + encodeURIComponent(d.key || (d.inventory && d.inventory.folder) || ""))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (body) { if (body && body.players) window.WAIVER_RAG_STATUS = body.players; })
+      .catch(function () { /* the page works without them */ });
   }).catch(function (err) {
     window.WAIVER_LOAD_ERROR = err && err.message ? err.message : "The server did not answer.";
   }).then(start);
