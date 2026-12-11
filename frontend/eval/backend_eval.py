@@ -2,9 +2,12 @@
 """Formal evaluation of the back end: the exports, the ranking score and the notebook models.
 
     uv run --no-project --with scikit-learn==1.6.1 python frontend/eval/backend_eval.py
+    uv run --no-project --with scikit-learn==1.6.1 python frontend/eval/backend_eval.py --all-exports
 
-Runs against every export under exports/ that holds real data (a Git LFS pointer does not
-count), every league and every season in it, and scores five things:
+Runs against the three exports the paper's numbers come from (PAPER_EXPORTS below), every
+league and every season in them. With --all-exports it runs against every export under
+exports/ that holds real data instead (a Git LFS pointer does not count), so later exports
+change the numbers. It scores five things:
 
   A. Data      are the exports complete and do two exports of the same week agree?
   B. Baseline  how far off is ESPN's own projection (the number we have to beat)?
@@ -27,11 +30,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+ALL_EXPORTS = "--all-exports" in sys.argv
 sys.argv = sys.argv[:1]  # build_data reads its own arguments on import
 import build_data as bd  # noqa: E402
 
 ROOT = bd.ROOT
 SEEDS = range(10)
+# The exports behind every number in the paper. The week-13 export of our league was added
+# to the repo afterwards for the page, and is only evaluated with --all-exports.
+PAPER_EXPORTS = {
+    "league_2052609889_20261001_123040_040176",
+    "league_2052609889_20261013_224258_372479",
+    "league_595854842_20261117_104033_918616",
+}
 POSITIONS = ["QB", "RB", "WR", "TE", "K", "D/ST"]
 OUR_LEAGUE = "2052609889"  # the league the claim is about
 MARGIN = 0.1  # points of average miss a model must gain on ESPN before we call it better
@@ -429,9 +440,17 @@ def models(folders, live):
         return
 
     # E1. As written in the notebooks (same rows, same random split, seed 1), on our league's newest export.
-    folder = [f for f in folders if f.name.startswith(f"league_{OUR_LEAGUE}_")][-1]
-    single, multi = bd.single_week_rows(folder), bd.multi_week_rows(folder)
-    fit_single, fit_multi = bd.fit(single), bd.fit(multi)
+    # The notebooks read a fixed slice of roster.csv, so a late-season export can leave them with
+    # too few usable rows to fit. Use the newest export of our league where both still fit.
+    for folder in reversed([f for f in folders if f.name.startswith(f"league_{OUR_LEAGUE}_")]):
+        single, multi = bd.single_week_rows(folder), bd.multi_week_rows(folder)
+        fit_single, fit_multi = bd.fit(single), bd.fit(multi)
+        if fit_single and fit_multi:
+            break
+    else:
+        print("No export of our league has enough rows to fit the notebook models as written; skipping this section.")
+        return
+    print(f"Notebook models fitted on {folder.name}")
     print(f"As written, single-week notebook: {len(single)} rows, test R2 {fit_single['r2Test']}, test miss {fit_single['maeTest']}")
     print(f"As written, multi-week notebook:  {len(multi)} rows, test R2 {fit_multi['r2Test']}, test miss {fit_multi['maeTest']}")
 
@@ -591,6 +610,12 @@ def main():
                      key=lambda f: (f.name.split("_")[1] != OUR_LEAGUE, f.name))
     if not folders:
         sys.exit("No exports with a lineup.csv under exports/ (Git LFS pointers do not count; run git lfs pull).")
+    pinned = [f for f in folders if f.name in PAPER_EXPORTS]
+    if pinned and not ALL_EXPORTS:
+        skipped = len(folders) - len(pinned)
+        folders = pinned
+        if skipped:
+            print(f"Using the {len(pinned)} exports the paper reports on; {skipped} later export(s) left out (add --all-exports to include them).")
     print(f"Back-end evaluation over {len(folders)} export(s): " + ", ".join(f.name for f in folders))
     live = baseline(check_data(folders))
     ranking(live)

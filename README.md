@@ -62,7 +62,9 @@ node frontend/eval/ask_eval.js
 uv run --no-project --with scikit-learn==1.6.1 python frontend/eval/backend_eval.py
 ```
 
-Each prints a report and writes an evidence log. Results and what they mean are in
+Each prints a report and writes an evidence log. The second command uses the three exports the
+paper's numbers come from; add `--all-exports` to also include the later week-13 export of our
+league, which changes the numbers. Results and what they mean are in
 [frontend/eval/README.md](frontend/eval/README.md) and
 [docs/AI_Waiver_Wire_Decider_Formal_Evaluation.pdf](docs/AI_Waiver_Wire_Decider_Formal_Evaluation.pdf).
 
