@@ -4,6 +4,7 @@ CSCI 4150 final project. A web page that tells a fantasy football manager who to
 waiver wire and who to drop, for any ESPN points league. It has three parts: a ranking rule that
 makes every add and drop call, a neural network shown beside it as a second opinion, and an
 injury RAG that supplies the news behind a call. Everything runs on your own computer.
+This repo was forked from https://github.com/cwendt94/espn-api. They created the API we use to pull our data from ESPN, but we created our own scripts to pull exactly what we wanted and format it to our needs. We  detatched our repository from the fork to enable Git LFS to upload data to train our models on.
 
 ## Run it locally
 
@@ -91,6 +92,7 @@ Each prints a report and writes an evidence log. Results and what they mean are 
 # espn-api
 
 The rest of this file is the README of the library this project is built on.
+This repo was forked from https://github.com/cwendt94/espn-api. They created the API we use to pull our data from ESPN, but we created our own scripts to pull exactly what we wanted and format it to our needs. We  detatched our repository from the fork to enable Git LFS to upload data to train our models on.
 
 ![](https://github.com/cwendt94/espn-api/workflows/Espn%20API/badge.svg)
 ![](https://github.com/cwendt94/espn-api/workflows/Espn%20API%20Integration%20Test/badge.svg) [![codecov](https://codecov.io/gh/cwendt94/espn-api/branch/master/graphs/badge.svg)](https://codecov.io/gh/cwendt94/espn-api) [![Join the chat at https://gitter.im/ff-espn-api/community](https://badges.gitter.im/ff-espn-api/community.svg)](https://gitter.im/ff-espn-api/community?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge) [![PyPI version](https://badge.fury.io/py/espn-api.svg)](https://badge.fury.io/py/espn-api)<a target="_blank" href="https://www.python.org/downloads/" title="Python version"><img src="https://img.shields.io/badge/python-%3E=_3.10-teal.svg"></a>
@@ -145,43 +147,7 @@ uv run python export_football.py --league-id <your league id>
 ```
 The script asks for your `SWID` and `espn_s2` cookies when the league is private. They are typed
 at the prompt and never saved. Do not paste cookie values into this repo: they sign in to your
-ESPN account. [EXPORT_FOOTBALL.md](EXPORT_FOOTBALL.md) has the details.
+ESPN account.
 
-# Unneeded/already done
-did most of this below already, but thought it was worth while leaving in.
-### From root repo: [For Getting Started and API details head over to the Wiki!](https://github.com/cwendt94/espn-api/wiki)
-```python
-# Football API
-from espn_api.football import League
-# Basketball API
-from espn_api.basketball import League
-# Hockey API
-from espn_api.hockey import League
-# Baseball API
-from espn_api.baseball import League
-# Init
-league = League(league_id=222, year=2019)
-```
-
-
-## [Discussions](https://github.com/cwendt94/espn-api/discussions) (new)
-If you have any questions about the package, ESPN API data, or want to talk about a feature please start a [discussion](https://github.com/cwendt94/espn-api/discussions)! 
-
-
-## Issue Reporting
-If you find a bug follow the steps below for reporting.
-
-1. Open a [new issue](https://github.com/cwendt94/espn-api/issues) with a brief description of the bug for the title. In the title also add which sport (Football or Basketball)
-
-2. Run the application in debug mode to view ESPN API request's and response's
-    ```python
-    # ... import statement above
-    league = League(league_id=1245, year=2019, debug=True)
-    ```
-    The application will print all requests and the response from ESPN's API in the console. I would suggest piping the console output to a text file as it will be a lot of data.
-
-3. Find the last log before the crash and copy it in the issue descrption with the line number of the crash or possible bug.
-
-4. Submit the new issue!
-
-I will try to comment on the issue as soon as possible with my thoughts and possible fix!
+To find your league ID, go to your ESPN League's home page, and it is the numbers at the end of the URL: `https://fantasy.espn.com/football/league?leagueId=1234567890`, except instead of `1234567890` it will be your league ID.
+To find your `SWID` and `espn_s2`, [this link](https://fantasy.espn.com/football/league?leagueId=2052609889) has a great explaination and links to extensions to help you get them.
