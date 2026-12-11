@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+index/
+
+# Chinese README stays local only
+README_zh.md
+
+# Copyrighted news text: keep local, don't publish
+data/source/
+data/raw/*
+!data/raw/.gitkeep

@@ -41,8 +41,32 @@
     if (!v || v === "ACTIVE") return "";
     return { INJURY_RESERVE: "IR", QUESTIONABLE: "Q", DOUBTFUL: "D", OUT: "Out" }[v] || v;
   }
+  // The injury RAG's latest status per player name, from reports before this week:
+  // { status: "Out", level: 0 healthy .. 0.4 questionable .. 0.75 doubtful .. 0.9 out .. 1 IR, week }.
+  // Empty unless the server has the RAG connected.
+  var RAG_STATUS = (RAG && window.WAIVER_RAG_STATUS) || {};
+  var RAG_COUNTS = Object.keys(RAG_STATUS).length > 0;
+  function ragSays(p) { return RAG_STATUS[p.name] || null; }
+  function ragOut(p) { var r = ragSays(p); return !!r && r.level >= 0.75; }
+  // A player counts as healthy unless ESPN's designation or the RAG's latest report says
+  // out, doubtful or injured reserve. Either one is enough to keep him out of a recommendation.
   function healthy(p) {
-    return ["OUT", "INJURY_RESERVE", "DOUBTFUL"].indexOf(p.injury) < 0;
+    return ["OUT", "INJURY_RESERVE", "DOUBTFUL"].indexOf(p.injury) < 0 && !ragOut(p);
+  }
+  // The short tag beside a name: ESPN's designation, else the RAG's.
+  function injuryTag(p) {
+    var espn = injuryLabel(p.injury), r = ragSays(p);
+    if (espn && espn !== "NORMAL") return espn;
+    if (!r || r.level < 0.25) return "";
+    return (r.level >= 1 ? "IR" : r.level >= 0.9 ? "Out" : r.level >= 0.75 ? "D" : r.level >= 0.4 ? "Q" : "Ltd") + " · RAG";
+  }
+  // Why a player is flagged, in words, or "" when nothing flags him.
+  function hurtWord(p) {
+    var espn = !p.injury || p.injury === "ACTIVE" || p.injury === "NORMAL" ? ""
+      : { QUESTIONABLE: "questionable", DOUBTFUL: "doubtful", OUT: "out", INJURY_RESERVE: "on injured reserve",
+          SUSPENSION: "suspended", DAY_TO_DAY: "day to day" }[p.injury] || p.injury.replace(/_/g, " ").toLowerCase();
+    var r = ragSays(p), rag = r && r.level >= 0.25 ? r.status.toLowerCase() + " in the week " + r.week + " injury report" : "";
+    return espn && rag ? espn + " in the export, " + rag : espn || rag;
   }
   function tile(value, label) {
     return '<div class="tile"><b>' + esc(value) + "</b><span>" + esc(label) + "</span></div>";
@@ -71,7 +95,7 @@
     return p.opp ? "vs " + p.opp : "bye";
   }
   function who(p, extra) {
-    var inj = injuryLabel(p.injury);
+    var inj = injuryTag(p);
     return '<div class="who">' + face(p) + '<div class="who-text"><b>' + esc(p.name) +
       (inj ? '<span class="tag injury">' + esc(inj) + "</span>" : "") + "</b><span>" + esc(p.pos) +
       (p.posRank ? " #" + p.posRank : "") + " · " + esc(p.team) + (extra ? " · " + esc(extra) : "") + "</span></div></div>";
@@ -107,7 +131,7 @@
     var rows = D.players.filter(function (p) {
       if (state.pos !== "ALL" && p.pos !== state.pos) return false;
       if (state.onlyProj && p.weekProj == null) return false;
-      if (state.hideInjured && injuryLabel(p.injury)) return false;
+      if (state.hideInjured && injuryTag(p)) return false;
       if (q && (p.name + " " + p.team).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
@@ -171,7 +195,7 @@
     if (!p) return;
     var html = '<div class="drawer-hero">' + face(p, 84) + "<div><h2>" + esc(p.name) + "</h2><p>" +
       esc(p.pos) + (p.posRank ? " #" + p.posRank : "") + " · " + esc(p.team) +
-      (injuryLabel(p.injury) ? " · " + esc(p.injury.replace(/_/g, " ").toLowerCase()) : "") +
+      (hurtWord(p) ? " · " + esc(hurtWord(p)) : "") +
       (p.claimDate ? " · on waivers until " + day(p.claimDate) : "") + "</p></div></div>" +
       '<div class="drawer-pad"><div class="tiles">' +
       tile(fmt(p.weekProj), "week " + WEEK + " projection") +
@@ -230,7 +254,7 @@
     if (!p.injury || p.injury === "ACTIVE" || p.injury === "NORMAL") return "No injury designation in this export.";
     return "Listed <b>" + esc(INJURY_WORDS[p.injury] || p.injury.replace(/_/g, " ").toLowerCase()) + "</b> in this export.";
   }
-  var RAG_OFF = SERVER ? "The injury RAG is not connected to the server yet, so this is ESPN's designation from the export."
+  var RAG_OFF = SERVER ? "The injury RAG is not connected to the server, so this is ESPN's designation from the export."
     : "From the league export. Run the local server with the injury RAG connected for a fuller report.";
   function injuryText(p) {
     return "<p>" + injuryLine(p) + '</p><p class="source">' + (RAG && SERVER.rag.injuryReports ? "Asking the injury RAG…" : RAG_OFF) + "</p>";
@@ -390,13 +414,15 @@
     return bits.join(", ");
   }
 
+  var picked = [];   // names of the players the current answer shows, for the injury RAG
   function pick(p, opts) {
     opts = opts || {};
+    if (picked.indexOf(p.name) < 0) picked.push(p.name);
     var avail = !!byId[p.id];
     var sub = [p.pos + " · " + p.team];
     if (avail && oppText(p)) sub.push(oppText(p));
     if (opts.sub) sub.push(opts.sub); else if (avail && usage(p)) sub.push(usage(p) + " projected");
-    var inj = injuryLabel(p.injury);
+    var inj = injuryTag(p);
     return '<button class="pick" type="button"' + (avail ? ' data-id="' + esc(p.id) + '"' : " disabled") + ">" +
       (opts.rank ? '<span class="rank">' + opts.rank + "</span>" : "") + face(p, 36) +
       '<span class="who-text"><b>' + esc(p.name) + (inj ? '<span class="tag injury">' + esc(inj) + "</span>" : "") +
@@ -405,7 +431,9 @@
   }
 
   var METHOD = '<p class="note">Ranked on 60% this week\'s ESPN projection and 40% season average. A pickup has to beat ' +
-    "the better of a rostered player\'s average and projection. Players listed out, doubtful or on IR are left off. Numbers are from the " + esc(D.inventory.exportedAt || "latest") + " export.</p>";
+    "the better of a rostered player\'s average and projection. Players listed out, doubtful or on IR are left off" +
+    (RAG_COUNTS ? ", by ESPN or by the injury RAG's latest report from before week " + WEEK : "") +
+    ". Numbers are from the " + esc(D.inventory.exportedAt || "latest") + " export.</p>";
   var NEED_TEAM = "<p>Pick your team at the top and I can weigh this against your roster.</p>";
 
   function topAt(pos) {
@@ -418,7 +446,7 @@
       var out = droppable(pos), best = list[0];
       if (hurt.length) {
         html += "<p>On your roster, " + hurt.map(function (r) {
-          return "<b>" + esc(r.name) + "</b> is " + esc(r.injury.replace(/_/g, " ").toLowerCase());
+          return "<b>" + esc(r.name) + "</b> is " + esc(hurtWord(r));
         }).join(" and ") + ".</p>";
       }
       if (out) {
@@ -472,7 +500,7 @@
       (p.ownedChange ? ", " + (p.ownedChange > 0 ? "up " : "down ") + fmt(Math.abs(p.ownedChange)) + " points" : "") + "." +
       (p[MODEL] != null ? " Our model has " + fmt(p[MODEL]) + " points." : "") + "</p>";
     if (!healthy(p)) {
-      return html + '<p><b class="call">Pass for now.</b> Listed ' + esc(p.injury.replace(/_/g, " ").toLowerCase()) + ", so a stash at best.</p>";
+      return html + '<p><b class="call">Pass for now.</b> Listed ' + esc(hurtWord(p)) + ", so a stash at best.</p>";
     }
     if (p.weekProj == null) return html + '<p><b class="call">Pass.</b> ESPN has no projection for this week.</p>';
     if (myTeam) {
@@ -494,7 +522,7 @@
     var p = entry.p;
     return pick(p) + "<p>" + injuryLine(p) + "</p>" +
       (p.outlook ? "<p>ESPN's week " + p.outlookWeek + " note: " + esc(p.outlook) + "</p>" : "") +
-      '<p class="note">' + RAG_OFF + "</p>";
+      (RAG ? "" : '<p class="note">' + RAG_OFF + "</p>");
   }
 
   function compare(a, b) {
@@ -503,7 +531,7 @@
       " projected and " + fmt(hi.p.avg) + " average, against " + fmt(lo.p.weekProj) + " and " + fmt(lo.p.avg) + " for " + esc(lo.p.name) + ".</p>";
     [a, b].forEach(function (e) {
       if (!e.avail) html += "<p>" + esc(e.p.name) + " is on " + esc(e.p.fantasyTeam) + "'s roster.</p>";
-      else if (!healthy(e.p)) html += "<p>" + esc(e.p.name) + " is listed " + esc(e.p.injury.replace(/_/g, " ").toLowerCase()) + ".</p>";
+      else if (!healthy(e.p)) html += "<p>" + esc(e.p.name) + " is listed " + esc(hurtWord(e.p)) + ".</p>";
     });
     return html + METHOD;
   }
@@ -526,8 +554,46 @@
       "<p>Ask “who should I add?” to see who would replace them.</p>" + METHOD;
   }
 
+  // "Who is injured on my team, and who should I swap in?" Everyone on the roster (outside the IR
+  // slot) who is not expected to play gets the best healthy available player at his position;
+  // questionable players are listed to check, not swapped.
+  function injuredSwaps() {
+    if (!myTeam) return "<p>Pick your team at the top and I can check your roster for injuries and who to swap in.</p>";
+    var active = myTeam.roster.filter(function (r) { return r.slot !== "IR"; });
+    var out = active.filter(function (r) { return !healthy(r); }).sort(function (a, b) { return keep(b) - keep(a); });
+    var shaky = active.filter(function (r) { return healthy(r) && hurtWord(r); }).sort(function (a, b) { return keep(b) - keep(a); });
+    var stashed = myTeam.roster.filter(function (r) { return r.slot === "IR"; });
+    var html = "", used = {};
+    if (!out.length) {
+      html += "<p>Nobody in <b>" + esc(myTeam.name) + "</b>'s lineup or bench is listed out, doubtful or on injured reserve" +
+        (shaky.length ? "." : ', so there is <b class="call">no swap to make</b> for injuries.') + "</p>";
+    } else {
+      html += "<p>Not expected to play for <b>" + esc(myTeam.name) + "</b> in week " + WEEK + ", with the best healthy replacement available:</p>";
+      out.slice(0, 5).forEach(function (r) {
+        var sub = pool(r.pos).filter(function (p) { return !used[p.id]; })[0];
+        html += pick(r, { sub: hurtWord(r) + (r.slot === "BE" ? " · bench" : " · starting at " + r.slot) });
+        if (sub) {
+          used[sub.id] = 1;
+          html += '<p><b class="call">Swap in ' + esc(sub.name) + "</b> for " + esc(r.name) + ":</p>" + pick(sub, { sub: "replaces " + r.name });
+        } else {
+          html += "<p>No healthy " + POS_WORD[r.pos] + " with a projection is available to replace him.</p>";
+        }
+      });
+      html += "<p>A player listed out or on injured reserve can go in your IR slot if it is open, so you may not have to drop him.</p>";
+    }
+    if (shaky.length) {
+      html += "<p>Questionable or limited, so keep them and check before kickoff:</p>" +
+        shaky.slice(0, 5).map(function (r) { return pick(r, { sub: hurtWord(r) }); }).join("");
+    }
+    if (stashed.length) {
+      html += "<p>Already in your IR slot: " + stashed.map(function (r) { return esc(r.name); }).join(", ") + ".</p>";
+    }
+    return html + METHOD;
+  }
+
   var EXAMPLES = [
     "My tight end got injured. Who should I pick up?",
+    "Who is injured on my team, and who should I swap in?",
     "Who should I add for my team?",
     "Best running back available",
     "Who should I drop?",
@@ -547,42 +613,51 @@
       return "<p>I can't find <b>" + esc(unknown[1]) + "</b> among the available players or on a roster in this export. " +
         "Check the spelling, or search the board on the left.</p>";
     }
+    if (/\binjur|\bhurt\b|banged up|\bhealth/.test(t)) return injuredSwaps();
     if (/\bdrop|\bcut\b|swap out|worst/.test(t)) return dropAdvice();
     // Only a waiver question gets picks; anything else gets the help text, not a guess.
     if (/\badd|pick ?ups?\b|waiver|\bclaim|upgrade|\bswap|replace|improve my|my (team|roster|lineup)/.test(t)) return upgrades();
     return "<p>I can answer from this week's export. Try a position (“best tight end”), a player (“should I add " +
-      esc((pool("WR")[0] || D.players[0]).name) + "?”), two players to compare, “who should I drop?”, or “who's trending?”.</p>";
+      esc((pool("WR")[0] || D.players[0]).name) + "?”), two players to compare, “who is injured on my team?”, “who should I drop?”, or “who's trending?”.</p>";
   }
 
-  function say(cls, html) {
+  function say(cls, html, stay) {
     var el = document.createElement("div");
     el.className = "msg " + cls;
     el.innerHTML = html;
     $("chat").appendChild(el);
-    $("chat").scrollTop = cls === "bot" ? el.offsetTop - 8 : $("chat").scrollHeight;
+    if (!stay) $("chat").scrollTop = cls === "bot" ? el.offsetTop - 8 : $("chat").scrollHeight;
   }
 
-  // Where an answer comes from, most capable first: a custom window.WAIVER_ASK, then the RAG on
-  // the server, then the rules above. Anything that fails or returns nothing falls through.
-  function remote(q) {
-    var context = { week: WEEK, team: myTeam, available: D.players, league: D.league };
-    if (typeof window.WAIVER_ASK === "function") return Promise.resolve().then(function () { return window.WAIVER_ASK(q, context); });
-    if (!RAG) return Promise.resolve(null);
-    return fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: KEY, question: q, team: myTeam ? myTeam.id : null }) })
-      .then(function (r) { return r.ok ? r.json() : null; });
+  // The rules above make every call. A custom window.WAIVER_ASK can replace the answer. With the
+  // injury RAG connected, the reports on the players an answer names are added under it; an answer
+  // that names nobody (a declined question, the help text) gets nothing added.
+  function ragNews(q, names) {
+    fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: KEY, question: q, team: myTeam ? myTeam.id : null, players: names }) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (reply) {
+        if (!reply || !reply.text) return;
+        say("bot", '<p class="note">Injury news on these players, from the RAG (reports from before week ' + WEEK + "):</p>" +
+          paragraphs(reply.text) + sourcesHtml(reply.sources), true);
+      }).catch(function () { /* the answer above stands on its own */ });
   }
   function ask(q) {
     q = q.trim();
     if (!q) return;
     say("user", esc(q));
-    var local = answer(q);
-    if (typeof window.WAIVER_ASK !== "function" && !RAG) { say("bot", local); return; }
-    remote(q).then(function (reply) {
-      var text = reply && typeof reply === "object" ? reply.text : reply;
-      if (!text) { say("bot", local); return; }
-      say("bot", paragraphs(text) + sourcesHtml(reply.sources) + (RAG ? '<p class="note">Answered by the RAG system.</p>' : ""));
-    }).catch(function () { say("bot", local); });
+    picked = [];
+    var local = answer(q), names = picked.slice(0, 8);
+    if (typeof window.WAIVER_ASK === "function") {
+      var context = { week: WEEK, team: myTeam, available: D.players, league: D.league };
+      Promise.resolve().then(function () { return window.WAIVER_ASK(q, context); }).then(function (reply) {
+        var text = reply && typeof reply === "object" ? reply.text : reply;
+        say("bot", text ? paragraphs(text) + sourcesHtml(reply.sources) : local);
+      }).catch(function () { say("bot", local); });
+      return;
+    }
+    say("bot", local);
+    if (RAG && names.length) ragNews(q, names);
   }
 
   function setTeam(id) {
@@ -601,7 +676,8 @@
     }).join("");
     setTeam(saved);
     $("suggest").innerHTML = EXAMPLES.map(function (e) { return '<button type="button">' + esc(e) + "</button>"; }).join("");
-    $("ask-source").textContent = RAG ? "RAG connected" : "Rules only · RAG not connected";
+    $("ask-source").textContent = RAG ? "Injury RAG connected" : "Rules only · RAG not connected";
+    $("ask-source").title = SERVER && SERVER.rag && SERVER.rag.note ? "Injury RAG: " + SERVER.rag.note : "";
     $("ask-source").className = "ask-source" + (RAG ? " on" : "");
     say("bot", "<p>Ask who to pick up or drop in week " + WEEK + ". I rank the " + D.players.length +
       " available players from the league export" + (myTeam ? " against <b>" + esc(myTeam.name) + "</b>'s roster." : ". Pick your team above for add and drop calls.") + "</p>");
